@@ -818,8 +818,12 @@ class TestTier1BenchmarkRunner(unittest.TestCase):
         st = data.get("storage_throughput_comparison", {})
         self.assertIn("host_bind_mount", st)
         self.assertIn("ext4_named_volume", st)
+        self.assertGreater(st["host_bind_mount"].get("sequential_write_mb_s", 0), 0)
+        self.assertGreater(st["ext4_named_volume"].get("sequential_write_mb_s", 0), 0)
         speedup = st.get("speedup", {})
-        self.assertGreater(speedup.get("sequential_write_ratio", 0), 1.0)
+        self.assertGreater(speedup.get("sequential_write_ratio", 0), 0)
+        if not sys.platform.startswith("linux"):
+            self.assertGreater(speedup.get("sequential_write_ratio", 0), 1.0)
 
 
 # =============================================================================

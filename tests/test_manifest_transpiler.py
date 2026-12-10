@@ -20,6 +20,20 @@ sys.path.insert(0, str(BASE_DIR))
 from scripts.manifest_transpiler import ManifestTranspiler, parse_k8s_cpu, parse_k8s_memory
 
 
+def has_linux_docker() -> bool:
+    """Return True if a Linux-mode Docker daemon is reachable."""
+    try:
+        r = subprocess.run(
+            ["docker", "info", "--format", "{{.OSType}}"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return r.returncode == 0 and r.stdout.strip().lower() == "linux"
+    except Exception:
+        return False
+
+
 class TestManifestTranspiler(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -246,6 +260,7 @@ spec:
     # -------------------------------------------------------------------------
     # Live Integration Test: Transpile Compose -> Launch with mesh_orchestrator
     # -------------------------------------------------------------------------
+    @unittest.skipUnless(has_linux_docker(), "Requires a Linux Docker daemon (OSType=linux)")
     def test_live_transpile_and_orchestrate(self):
         """Transpiles a real Compose file and boots the mesh via mesh_orchestrator."""
         compose_path = self.work_dir / "docker-compose.yml"

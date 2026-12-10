@@ -8,9 +8,15 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Local test symlink
+# Local test symlink & projects (track canonical mesh prototype, ignore scratch/runtime outputs)
 workspace/
-test_projects/
+test_projects/*
+!test_projects/multi_agent_mesh/
+test_projects/multi_agent_mesh/*
+!test_projects/multi_agent_mesh/mesh.json
+!test_projects/multi_agent_mesh/producer/
+!test_projects/multi_agent_mesh/consumer/
+test_projects/multi_agent_mesh/.mesh_state.json
 
 # Multi-agent teamwork scratch
 .agents/

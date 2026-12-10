@@ -57,14 +57,15 @@ class TestPlatformDrivers(unittest.TestCase):
         driver = DarwinPlatformDriver()
         target_path = self.host_dir / "my_mac_sandbox"
 
-        res = driver.create_host_link(
-            alias="test_nfs",
-            host_target=target_path,
-            container_name="test_c",
-            bridge_port=2049,
-            mount_strategy="nfs",
-            nfs_port=2049
-        )
+        with patch("scripts.platform_driver.subprocess.run", return_value=MagicMock(returncode=0)):
+            res = driver.create_host_link(
+                alias="test_nfs",
+                host_target=target_path,
+                container_name="test_c",
+                bridge_port=2049,
+                mount_strategy="nfs",
+                nfs_port=2049
+            )
 
         self.assertEqual(res["platform"], "darwin")
         self.assertEqual(res["mount_strategy"], "nfs")
@@ -103,13 +104,14 @@ class TestPlatformDrivers(unittest.TestCase):
         driver = DarwinPlatformDriver()
         target_path = self.host_dir / "sshfs_link"
 
-        res = driver.create_host_link(
-            alias="test_sshfs",
-            host_target=target_path,
-            container_name="test_c",
-            bridge_port=2222,
-            mount_strategy="sshfs"
-        )
+        with patch("scripts.platform_driver.subprocess.run", return_value=MagicMock(returncode=0)):
+            res = driver.create_host_link(
+                alias="test_sshfs",
+                host_target=target_path,
+                container_name="test_c",
+                bridge_port=2222,
+                mount_strategy="sshfs"
+            )
 
         self.assertEqual(res["platform"], "darwin")
         self.assertEqual(res["mount_strategy"], "sshfs")
@@ -124,19 +126,25 @@ class TestPlatformDrivers(unittest.TestCase):
         driver = DarwinPlatformDriver()
         dummy_path = self.host_dir / "teardown_target"
         dummy_path.mkdir(parents=True, exist_ok=True)
-        (dummy_path / "dummy.txt").write_text("test")
+        dummy_file = dummy_path / "dummy.txt"
+        dummy_file.write_text("test")
 
         mapping = {
             "platform": "darwin",
             "mount_strategy": "nfs",
             "host_path": str(dummy_path)
         }
-        success = driver.teardown_host_link(mapping)
+        with patch("scripts.platform_driver.subprocess.run", return_value=MagicMock(returncode=0)):
+            success = driver.teardown_host_link(mapping)
         self.assertTrue(success)
+        # Non-empty regular directory must NOT be recursively deleted if unmount failed
+        self.assertTrue(dummy_file.exists())
 
     def test_linux_driver_direct_link(self):
-        """Verify Linux driver creates direct ext4 symlink."""
+        """Verify Linux driver creates direct ext4 symlink and unlinks safely."""
         driver = LinuxPlatformDriver()
+        fake_vol = self.host_dir / "fake_docker_vol"
+        fake_vol.mkdir(parents=True, exist_ok=True)
         target_path = self.host_dir / "linux_link"
 
         res = driver.create_host_link(
@@ -144,12 +152,16 @@ class TestPlatformDrivers(unittest.TestCase):
             host_target=target_path,
             container_name="test_c",
             bridge_port=2222,
-            volume_path="/var/lib/docker/volumes/test_lin/_data"
+            volume_path=str(fake_vol)
         )
 
         self.assertEqual(res["platform"], "linux")
         self.assertEqual(res["mount_strategy"], "linux_direct")
-        self.assertTrue(driver.check_link_health(res)["healthy"] or not target_path.exists())
+        if os.path.islink(target_path):
+            self.assertTrue(driver.check_link_health(res)["healthy"])
+            driver.teardown_host_link(res)
+            self.assertFalse(os.path.islink(target_path))
+            self.assertTrue(fake_vol.exists())
 
 
 if __name__ == "__main__":

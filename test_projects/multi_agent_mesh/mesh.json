@@ -1,0 +1,51 @@
+{
+  "mesh_name": "multi_agent_mesh",
+  "network": {
+    "name": "mesh_net",
+    "driver": "bridge",
+    "subnet": "172.28.0.0/16"
+  },
+  "volumes": {
+    "mesh_contracts": {
+      "driver": "local",
+      "mount_path": "/shared/contracts"
+    }
+  },
+  "services": {
+    "producer": {
+      "image": "python:3.12-alpine",
+      "container_name": "mesh-producer",
+      "command": ["python3", "-u", "/app/producer.py"],
+      "workdir": "/app",
+      "src": "./producer",
+      "cpus": 0.5,
+      "memory": "256m",
+      "memory_swap": "256m",
+      "pids_limit": 64,
+      "ports": ["127.0.0.1:8000:8000"],
+      "volumes": ["mesh_contracts:/shared/contracts"],
+      "env": {
+        "ROLE": "producer",
+        "SCHEMA_DIR": "/shared/contracts",
+        "PORT": "8000"
+      }
+    },
+    "consumer": {
+      "image": "python:3.12-alpine",
+      "container_name": "mesh-consumer",
+      "command": ["python3", "-u", "/app/consumer.py"],
+      "workdir": "/app",
+      "src": "./consumer",
+      "cpus": 0.5,
+      "memory": "256m",
+      "memory_swap": "256m",
+      "pids_limit": 64,
+      "volumes": ["mesh_contracts:/shared/contracts"],
+      "env": {
+        "ROLE": "consumer",
+        "SCHEMA_DIR": "/shared/contracts",
+        "PRODUCER_URL": "http://mesh-producer:8000"
+      }
+    }
+  }
+}

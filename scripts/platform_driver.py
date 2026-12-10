@@ -142,7 +142,10 @@ class WindowsPlatformDriver(BasePlatformDriver):
 
     def check_link_health(self, mapping: Dict[str, Any]) -> Dict[str, Any]:
         host_path = mapping.get("host_path", "")
-        exists = os.path.exists(host_path)
+        try:
+            exists = os.path.exists(host_path)
+        except OSError:
+            exists = False
         is_link = os.path.islink(host_path) if exists else False
         return {
             "healthy": exists,
@@ -298,14 +301,17 @@ class DarwinPlatformDriver(BasePlatformDriver):
 
         if os.path.exists(host_path):
             try:
-                shutil.rmtree(host_path, ignore_errors=True)
-            except Exception:
+                os.rmdir(host_path)
+            except OSError:
                 pass
         return True
 
     def check_link_health(self, mapping: Dict[str, Any]) -> Dict[str, Any]:
         host_path = mapping.get("host_path", "")
-        exists = os.path.exists(host_path)
+        try:
+            exists = os.path.exists(host_path)
+        except OSError:
+            exists = False
         return {
             "healthy": exists,
             "platform": "darwin",
@@ -370,8 +376,12 @@ class LinuxPlatformDriver(BasePlatformDriver):
 
     def check_link_health(self, mapping: Dict[str, Any]) -> Dict[str, Any]:
         host_path = mapping.get("host_path", "")
+        try:
+            exists = os.path.exists(host_path)
+        except OSError:
+            exists = False
         return {
-            "healthy": os.path.exists(host_path),
+            "healthy": exists,
             "platform": "linux",
             "host_path": host_path,
         }
