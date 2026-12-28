@@ -351,7 +351,10 @@ mod unix_ipc {
         }))
     }
 
-    pub async fn send_request(path: &PathBuf, req: &DaemonRequest) -> Result<DaemonResponse> {
+    pub async fn send_request(
+        path: &std::path::Path,
+        req: &DaemonRequest,
+    ) -> Result<DaemonResponse> {
         let stream = UnixStream::connect(path)
             .await
             .with_context(|| format!("failed to connect to daemon socket {}", path.display()))?;

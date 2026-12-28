@@ -230,18 +230,18 @@ impl PlatformDriver for DarwinPlatformDriver {
                 (!host_path.is_empty() && !guard::is_symlink_or_junction(Path::new(host_path)))
                     .then_some(host_path)
             });
-        if let Some(m) = mnt
-            && Path::new(m).exists()
-        {
-            if cfg!(target_os = "macos") {
-                let _ = spawn::command("/sbin/umount").arg(m).output();
-                if Path::new(m).exists() {
-                    let _ = spawn::command("diskutil")
-                        .args(["unmount", "force", m])
-                        .output();
+        if let Some(m) = mnt {
+            if Path::new(m).exists() {
+                if cfg!(target_os = "macos") {
+                    let _ = spawn::command("/sbin/umount").arg(m).output();
+                    if Path::new(m).exists() {
+                        let _ = spawn::command("diskutil")
+                            .args(["unmount", "force", m])
+                            .output();
+                    }
                 }
+                let _ = std::fs::remove_dir(m);
             }
-            let _ = std::fs::remove_dir(m);
         }
         Ok(true)
     }
