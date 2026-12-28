@@ -45,12 +45,12 @@ class TestPlatformDrivers(unittest.TestCase):
         self.assertEqual(lin_d.platform_name, "linux")
 
     def test_darwin_detect_runtime_modes(self):
-        """Verify Darwin driver detects OrbStack, NFS, or SSHFS correctly."""
+        """Verify Darwin driver detects OrbStack, SSHFS, darwin_managed_bind, or NFS."""
         driver = DarwinPlatformDriver()
         info = driver.detect_runtime()
         self.assertEqual(info["platform"], "darwin")
         self.assertIn("mount_strategy", info)
-        self.assertIn(info["mount_strategy"], ["orbstack", "nfs", "sshfs"])
+        self.assertIn(info["mount_strategy"], ["orbstack", "sshfs", "darwin_managed_bind", "nfs"])
 
     def test_darwin_nfs_mount_command(self):
         """Verify Darwin NFS mount command formatting with resvport & noatime."""
@@ -100,9 +100,10 @@ class TestPlatformDrivers(unittest.TestCase):
         self.assertIn("OrbStack", res.get("target_source", ""))
 
     def test_darwin_sshfs_mount_command(self):
-        """Verify Darwin SSHFS fallback command formatting."""
+        """Verify Darwin SSHFS command formatting uses root@127.0.0.1:/workspace."""
         driver = DarwinPlatformDriver()
         target_path = self.host_dir / "sshfs_link"
+        mount_point = self.host_dir / "sshfs_mount"
 
         with patch("scripts.platform_driver.subprocess.run", return_value=MagicMock(returncode=0)):
             res = driver.create_host_link(
@@ -110,7 +111,8 @@ class TestPlatformDrivers(unittest.TestCase):
                 host_target=target_path,
                 container_name="test_c",
                 bridge_port=2222,
-                mount_strategy="sshfs"
+                mount_strategy="sshfs",
+                mount_point=str(mount_point),
             )
 
         self.assertEqual(res["platform"], "darwin")
@@ -120,6 +122,70 @@ class TestPlatformDrivers(unittest.TestCase):
         self.assertEqual(cmd[0], "sshfs")
         self.assertIn("-p", cmd)
         self.assertIn("2222", cmd)
+        self.assertIn("root@127.0.0.1:/workspace", cmd)
+        self.assertEqual(res["mount_path"], str(mount_point))
+
+    def test_darwin_managed_bind_and_teardown(self):
+        """Verify Darwin managed bind creates dir/symlink and never deletes regular dir."""
+        driver = DarwinPlatformDriver()
+        managed_dir = self.host_dir / "managed_darwin_ws"
+        target_path = self.host_dir / "darwin_ws_link"
+
+        res = driver.create_host_link(
+            alias="test_darwin_bind",
+            host_target=target_path,
+            container_name="test_c",
+            bridge_port=2222,
+            mount_strategy="darwin_managed_bind",
+            managed_workspace=str(managed_dir),
+        )
+        self.assertEqual(res["platform"], "darwin")
+        self.assertEqual(res["mount_strategy"], "darwin_managed_bind")
+        self.assertTrue(managed_dir.is_dir())
+        if os.path.islink(target_path):
+            self.assertTrue(driver.check_link_health(res)["healthy"])
+            driver.teardown_host_link(res)
+            self.assertFalse(os.path.islink(target_path))
+            self.assertTrue(managed_dir.is_dir())
+
+    def test_linux_sshfs_and_managed_volume(self):
+        """Verify Linux SSHFS command formatting and managed volume lifecycle."""
+        driver = LinuxPlatformDriver()
+        mount_point = self.host_dir / "lin_sshfs_mnt"
+        target_sshfs = self.host_dir / "lin_sshfs_link"
+
+        with patch("scripts.platform_driver.subprocess.run", return_value=MagicMock(returncode=0)):
+            res_ssh = driver.create_host_link(
+                alias="test_lin_sshfs",
+                host_target=target_sshfs,
+                container_name="test_c",
+                bridge_port=2223,
+                mount_strategy="linux_sshfs",
+                mount_point=str(mount_point),
+            )
+        self.assertEqual(res_ssh["platform"], "linux")
+        self.assertEqual(res_ssh["mount_strategy"], "linux_sshfs")
+        self.assertIn("root@127.0.0.1:/workspace", res_ssh["mount_cmd"])
+        self.assertIn("2223", res_ssh["mount_cmd"])
+
+        managed_dir = self.host_dir / "lin_managed_ws"
+        target_mv = self.host_dir / "lin_mv_link"
+        res_mv = driver.create_host_link(
+            alias="test_lin_mv",
+            host_target=target_mv,
+            container_name="test_c",
+            bridge_port=2224,
+            mount_strategy="linux_managed_volume",
+            managed_workspace=str(managed_dir),
+        )
+        self.assertEqual(res_mv["platform"], "linux")
+        self.assertEqual(res_mv["mount_strategy"], "linux_managed_volume")
+        self.assertTrue(managed_dir.is_dir())
+        if os.path.islink(target_mv):
+            self.assertTrue(driver.check_link_health(res_mv)["healthy"])
+            driver.teardown_host_link(res_mv)
+            self.assertFalse(os.path.islink(target_mv))
+            self.assertTrue(managed_dir.is_dir())
 
     def test_darwin_teardown_safety(self):
         """Verify teardown safely cleans up host links without crashing."""

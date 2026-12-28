@@ -37,6 +37,9 @@ jobs:
       - name: Run Manifest Transpiler Tests
         run: python -m unittest -v tests/test_manifest_transpiler.py
 
+      - name: Run Cross-Platform Sandbox Lifecycle Tests
+        run: python -m unittest -v tests/test_sandbox_lifecycle_cross_platform.py
+
       - name: CLI Smoke Checks
         run: |
           python scripts/sandbox_manager.py --help
@@ -72,6 +75,9 @@ jobs:
 
       - name: Run Manifest Transpiler & Live Orchestration Tests
         run: python -m unittest -v tests/test_manifest_transpiler.py
+
+      - name: Run Live Linux Sandbox Lifecycle E2E Tests
+        run: python -m unittest -v tests/test_sandbox_lifecycle_cross_platform.py
 
       - name: Run Multi-Agent Mesh E2E Integration Suite
         run: python -m unittest -v tests/test_mesh_e2e.py

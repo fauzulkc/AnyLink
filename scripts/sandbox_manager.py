@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""
-WSL Linker - Headless Sandbox Manager CLI
+r"""
+AnyLink / WSL Linker - Cross-Platform Headless Sandbox Manager CLI
 
 A standalone, zero-GUI CLI tool designed for AI agents (Antigravity, Claude Code,
 Cursor, OpenHands, Codex) and headless automation to provision, execute inside,
-inspect, heal, and tear down isolated Docker reverse sandboxes and WSL 2 symlinks.
+inspect, heal, and tear down isolated Docker sandboxes and host workspace links
+across Windows (WSL 2), macOS (Darwin), and Linux.
 
-Architecture:
+Architecture (Windows):
   Docker Container (Isolated ext4 storage, zero host bind-mount)
-       │ (internal sshd tunnel over port 2222+)
+       │ (internal sshd tunnel over 127.0.0.1:2222+)
        ▼
   WSL 2 ext4 (FUSE SSHFS mount at ~/.devlinker-mounts/<alias>)
        │ (Windows 9P UNC link: \\wsl.localhost\<distro>\...)
@@ -34,15 +35,60 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 
 try:
-    from scripts.platform_driver import get_platform_driver
+    from scripts.platform_driver import (
+        get_platform_driver,
+        ensure_local_ssh_key,
+        get_managed_workspaces_dir,
+        get_mounts_dir,
+    )
 except ImportError:
     try:
-        from platform_driver import get_platform_driver
+        from platform_driver import (
+            get_platform_driver,
+            ensure_local_ssh_key,
+            get_managed_workspaces_dir,
+            get_mounts_dir,
+        )
     except ImportError:
-        import sys
-        from pathlib import Path
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from platform_driver import get_platform_driver
+        from platform_driver import (
+            get_platform_driver,
+            ensure_local_ssh_key,
+            get_managed_workspaces_dir,
+            get_mounts_dir,
+        )
+
+
+def _safe_remove_symlink(path: str) -> bool:
+    """Safely removes a symlink across Windows and POSIX without deleting regular dirs."""
+    if not path or not os.path.islink(path):
+        return False
+    if sys.platform == "win32":
+        try:
+            os.rmdir(path)
+        except OSError:
+            os.unlink(path)
+    else:
+        os.unlink(path)
+    return True
+
+
+def _has_workspace_volume(volumes: List[str]) -> bool:
+    """Returns True if any -v mapping already mounts onto /workspace."""
+    for vol in volumes:
+        parts = str(vol).split(":")
+        if len(parts) >= 2 and parts[1].rstrip("/") == "/workspace":
+            return True
+    return False
+
+
+def _path_exists_safe(path: str) -> bool:
+    if not path:
+        return False
+    try:
+        return os.path.exists(path)
+    except OSError:
+        return False
 
 SSH_KEY_NAME = "devlinker_ed25519"
 
@@ -256,8 +302,11 @@ def find_free_port(db: Dict[str, Any]) -> int:
         return port
     raise RuntimeError("No free port available in range 2222-2321")
 
-def setup_container_ssh(container_name: str, distro: str) -> bool:
-    pub = ensure_wsl_ssh_key(distro)
+def setup_container_ssh(container_name: str, distro: Optional[str] = None, pubkey: Optional[str] = None) -> bool:
+    if pubkey is None:
+        pub = ensure_wsl_ssh_key(distro or detect_default_distro())
+    else:
+        pub = pubkey
     script = r'''
 set -e
 if ! command -v sshd >/dev/null 2>&1 && [ ! -x /usr/sbin/sshd ]; then
@@ -340,7 +389,10 @@ def cmd_create(args: argparse.Namespace) -> int:
     alias = args.name.strip()
     image = args.image.strip()
     parent = os.path.abspath(args.parent) if args.parent else os.getcwd()
-    distro = args.distro.strip() if args.distro else detect_default_distro()
+    driver = get_platform_driver()
+    plat = driver.platform_name
+    requested_strategy = (getattr(args, "mount_strategy", None) or "auto").strip()
+    distro = args.distro.strip() if args.distro else (detect_default_distro() if plat == "windows" else "")
 
     if not alias:
         print("[ERROR] Sandbox name (--name / -n) is required.", file=sys.stderr)
@@ -376,16 +428,23 @@ def cmd_create(args: argparse.Namespace) -> int:
             print(f"[ERROR] {e}", file=sys.stderr)
         return 1
 
-    wsl_home = get_wsl_home(distro)
-    wsl_mount_path = f"{wsl_home}/.devlinker-mounts/{alias}"
+    # Determine mount strategy for current platform
+    if plat == "windows":
+        strategy = "wsl_sshfs_junction"
+        wsl_home = get_wsl_home(distro)
+        wsl_mount_path = f"{wsl_home}/.devlinker-mounts/{alias}"
+    else:
+        strategy = driver.detect_runtime()["mount_strategy"] if requested_strategy == "auto" else requested_strategy
+        wsl_mount_path = ""
 
     if not args.json:
-        print(f"[*] Provisioning sandbox '{alias}'...")
+        print(f"[*] Provisioning sandbox '{alias}' ({plat} / {strategy})...")
         print(f"    - Base Image      : {image}")
         print(f"    - Container Name  : {container_name}")
         print(f"    - SSH Tunnel Port : {port}")
-        print(f"    - WSL Distro      : {distro}")
-        print(f"    - Windows Target  : {win_path}")
+        if plat == "windows":
+            print(f"    - WSL Distro      : {distro}")
+        print(f"    - Host Target     : {win_path}")
         if getattr(args, "cpus", None):
             print(f"    - CPU Limit       : {args.cpus} cores")
         if getattr(args, "memory", None):
@@ -416,6 +475,7 @@ def cmd_create(args: argparse.Namespace) -> int:
                 raise ValueError("Must be positive")
             docker_cmd.extend(["--cpus", str(args.cpus)])
         except ValueError:
+            _pending_containers.discard(container_name)
             err = f"Invalid --cpus value '{args.cpus}'. Must be a positive number (e.g. 1.5, 2.0)."
             if args.json:
                 print(json.dumps({"status": "error", "message": err}))
@@ -426,6 +486,7 @@ def cmd_create(args: argparse.Namespace) -> int:
     if getattr(args, "memory", None) is not None:
         mem_str = str(args.memory).strip()
         if not re.match(r"^[1-9][0-9]*[bkmgBKMG]$", mem_str):
+            _pending_containers.discard(container_name)
             err = f"Invalid --memory value '{args.memory}'. Format must be <num>[b|k|m|g] (e.g. 512m, 2g)."
             if args.json:
                 print(json.dumps({"status": "error", "message": err}))
@@ -441,6 +502,7 @@ def cmd_create(args: argparse.Namespace) -> int:
                 raise ValueError("Must be positive")
             docker_cmd.extend(["--pids-limit", str(p)])
         except ValueError:
+            _pending_containers.discard(container_name)
             err = f"Invalid --pids-limit value '{args.pids_limit}'. Must be a positive integer."
             if args.json:
                 print(json.dumps({"status": "error", "message": err}))
@@ -449,12 +511,39 @@ def cmd_create(args: argparse.Namespace) -> int:
             return 1
 
     # Volume mounting (named volumes or container paths)
+    user_vols: List[str] = []
     if getattr(args, "volume", None):
         for vol in args.volume:
             vol = str(vol).strip()
             if not vol:
                 continue
+            user_vols.append(vol)
             docker_cmd.extend(["-v", vol])
+
+    managed_dir: Optional[Path] = None
+    created_vol: Optional[str] = None
+
+    if plat == "linux" and strategy == "linux_managed_volume" and not _has_workspace_volume(user_vols):
+        managed_dir = get_managed_workspaces_dir() / alias
+        managed_dir.mkdir(parents=True, exist_ok=True)
+        docker_cmd.extend(["-v", f"{managed_dir}:/workspace"])
+    elif plat == "darwin" and strategy == "darwin_managed_bind" and not _has_workspace_volume(user_vols):
+        managed_dir = get_managed_workspaces_dir() / alias
+        managed_dir.mkdir(parents=True, exist_ok=True)
+        docker_cmd.extend(["-v", f"{managed_dir}:/workspace"])
+    elif plat == "darwin" and strategy == "orbstack" and not _has_workspace_volume(user_vols):
+        vol_name = f"devlink_vol_{alias}"
+        vr = subprocess.run(["docker", "volume", "create", vol_name], capture_output=True, text=True)
+        if vr.returncode != 0:
+            _pending_containers.discard(container_name)
+            err = f"Failed to create Docker volume '{vol_name}': {vr.stderr.strip()}"
+            if args.json:
+                print(json.dumps({"status": "error", "message": err}))
+            else:
+                print(f"[ERROR] {err}", file=sys.stderr)
+            return 1
+        created_vol = vol_name
+        docker_cmd.extend(["-v", f"{vol_name}:/workspace"])
 
     # Storage options (disk quotas)
     if getattr(args, "storage_opt", None):
@@ -478,6 +567,8 @@ def cmd_create(args: argparse.Namespace) -> int:
     res = subprocess.run(docker_cmd, capture_output=True, text=True)
     if res.returncode != 0:
         _pending_containers.discard(container_name)
+        if created_vol:
+            subprocess.run(["docker", "volume", "rm", created_vol], capture_output=True)
         err = f"Docker container run failed: {res.stderr.strip()}"
         if args.json:
             print(json.dumps({"status": "error", "message": err}))
@@ -485,54 +576,6 @@ def cmd_create(args: argparse.Namespace) -> int:
             print(f"[ERROR] {err}", file=sys.stderr)
         return 1
 
-    # Container SSH setup
-    if not setup_container_ssh(container_name, distro):
-        subprocess.run(["docker", "rm", "-f", container_name], capture_output=True)
-        _pending_containers.discard(container_name)
-        err = "Failed to configure SSH and authorized_keys inside container."
-        if args.json:
-            print(json.dumps({"status": "error", "message": err}))
-        else:
-            print(f"[ERROR] {err}", file=sys.stderr)
-        return 1
-
-    # SSHFS reverse mount inside WSL
-    try:
-        if not setup_wsl_sshfs_mount(distro, port, wsl_mount_path):
-            subprocess.run(["docker", "rm", "-f", container_name], capture_output=True)
-            _pending_containers.discard(container_name)
-            err = "Failed to establish SSHFS mount from WSL."
-            if args.json:
-                print(json.dumps({"status": "error", "message": err}))
-            else:
-                print(f"[ERROR] {err}", file=sys.stderr)
-            return 1
-    except Exception as e:
-        subprocess.run(["docker", "rm", "-f", container_name], capture_output=True)
-        _pending_containers.discard(container_name)
-        if args.json:
-            print(json.dumps({"status": "error", "message": str(e)}))
-        else:
-            print(f"[ERROR] {e}", file=sys.stderr)
-        return 1
-
-    # Windows symlink with normalized UNC path
-    normalized_mnt = "/" + f"{wsl_mount_path}/workspace".replace('\\', '/').lstrip('/')
-    wsl_unc = f"\\\\wsl.localhost\\{distro}" + normalized_mnt.replace("/", "\\")
-    symlink_ok = False
-    try:
-        if win_path and os.path.islink(win_path):
-            os.rmdir(win_path)
-        os.symlink(wsl_unc, win_path, target_is_directory=True)
-        symlink_ok = True
-    except Exception as e:
-        if not args.json:
-            print(f"[WARN] Windows symlink creation failed ({e}). Falling back to direct WSL UNC path.")
-        win_path = wsl_unc
-
-    # Save to registry
-    # Remove any existing record for this name
-    db["docker_mappings"] = [m for m in db["docker_mappings"] if m.get("name", "").lower() != alias.lower()]
     resource_info = {
         "cpus": getattr(args, "cpus", None),
         "memory": getattr(args, "memory", None),
@@ -540,47 +583,188 @@ def cmd_create(args: argparse.Namespace) -> int:
         "volumes": getattr(args, "volume", None) or [],
         "storage_opt": getattr(args, "storage_opt", None) or [],
     }
-    mapping = {
-        "name": alias,
-        "container_name": container_name,
-        "image": image,
-        "link_type": "reverse",
-        "ssh_port": port,
-        "wsl_distro": distro,
-        "wsl_mount_path": wsl_mount_path,
-        "wsl_unc_path": wsl_unc,
-        "windows_path": win_path,
-        "symlink_created": symlink_ok,
-        "resources": resource_info,
-        "created_at": datetime.datetime.now().isoformat()
-    }
+
+    if plat == "windows":
+        # Container SSH setup via WSL key
+        if not setup_container_ssh(container_name, distro):
+            subprocess.run(["docker", "rm", "-f", container_name], capture_output=True)
+            _pending_containers.discard(container_name)
+            err = "Failed to configure SSH and authorized_keys inside container."
+            if args.json:
+                print(json.dumps({"status": "error", "message": err}))
+            else:
+                print(f"[ERROR] {err}", file=sys.stderr)
+            return 1
+
+        # SSHFS reverse mount inside WSL
+        try:
+            if not setup_wsl_sshfs_mount(distro, port, wsl_mount_path):
+                subprocess.run(["docker", "rm", "-f", container_name], capture_output=True)
+                _pending_containers.discard(container_name)
+                err = "Failed to establish SSHFS mount from WSL."
+                if args.json:
+                    print(json.dumps({"status": "error", "message": err}))
+                else:
+                    print(f"[ERROR] {err}", file=sys.stderr)
+                return 1
+        except Exception as e:
+            subprocess.run(["docker", "rm", "-f", container_name], capture_output=True)
+            _pending_containers.discard(container_name)
+            if args.json:
+                print(json.dumps({"status": "error", "message": str(e)}))
+            else:
+                print(f"[ERROR] {e}", file=sys.stderr)
+            return 1
+
+        # Windows symlink with normalized UNC path
+        normalized_mnt = "/" + f"{wsl_mount_path}/workspace".replace('\\', '/').lstrip('/')
+        wsl_unc = f"\\\\wsl.localhost\\{distro}" + normalized_mnt.replace("/", "\\")
+        symlink_ok = False
+        try:
+            if win_path and os.path.islink(win_path):
+                os.rmdir(win_path)
+            os.symlink(wsl_unc, win_path, target_is_directory=True)
+            symlink_ok = True
+        except Exception as e:
+            if not args.json:
+                print(f"[WARN] Windows symlink creation failed ({e}). Falling back to direct WSL UNC path.")
+            win_path = wsl_unc
+
+        mapping = {
+            "name": alias,
+            "container_name": container_name,
+            "image": image,
+            "link_type": "reverse",
+            "platform": "windows",
+            "mount_strategy": strategy,
+            "ssh_port": port,
+            "wsl_distro": distro,
+            "wsl_mount_path": wsl_mount_path,
+            "wsl_unc_path": wsl_unc,
+            "host_path": win_path,
+            "windows_path": win_path,
+            "symlink_created": symlink_ok,
+            "resources": resource_info,
+            "created_at": datetime.datetime.now().isoformat(),
+        }
+        result_data = {
+            "status": "success",
+            "name": alias,
+            "container_name": container_name,
+            "image": image,
+            "platform": "windows",
+            "mount_strategy": strategy,
+            "ssh_port": port,
+            "host_path": win_path,
+            "windows_path": win_path,
+            "wsl_unc_path": wsl_unc,
+            "wsl_distro": distro,
+            "wsl_mount_path": wsl_mount_path,
+            "symlink_created": symlink_ok,
+            "resources": resource_info,
+            "link_type": "reverse",
+        }
+    else:
+        # Native Linux / macOS lifecycle via PlatformDriver
+        link_kwargs: Dict[str, Any] = {"mount_strategy": strategy}
+        if strategy in ("linux_sshfs", "sshfs"):
+            try:
+                key_path, pub = ensure_local_ssh_key(SSH_KEY_NAME)
+            except Exception as e:
+                subprocess.run(["docker", "rm", "-f", container_name], capture_output=True)
+                _pending_containers.discard(container_name)
+                if args.json:
+                    print(json.dumps({"status": "error", "message": str(e)}))
+                else:
+                    print(f"[ERROR] {e}", file=sys.stderr)
+                return 1
+            if not setup_container_ssh(container_name, pubkey=pub):
+                subprocess.run(["docker", "rm", "-f", container_name], capture_output=True)
+                _pending_containers.discard(container_name)
+                err = "Failed to configure SSH and authorized_keys inside container."
+                if args.json:
+                    print(json.dumps({"status": "error", "message": err}))
+                else:
+                    print(f"[ERROR] {err}", file=sys.stderr)
+                return 1
+            link_kwargs["ssh_key_path"] = str(key_path)
+        elif strategy in ("linux_managed_volume", "darwin_managed_bind"):
+            if managed_dir is not None:
+                link_kwargs["managed_workspace"] = str(managed_dir)
+        elif strategy == "orbstack":
+            link_kwargs["volume_name"] = created_vol or f"devlink_vol_{alias}"
+
+        link_res = driver.create_host_link(
+            alias=alias,
+            host_target=Path(win_path),
+            container_name=container_name,
+            bridge_port=port,
+            **link_kwargs,
+        )
+
+        if strategy in ("linux_sshfs", "sshfs") and not link_res.get("mounted"):
+            subprocess.run(["docker", "rm", "-f", container_name], capture_output=True)
+            _pending_containers.discard(container_name)
+            err = f"Failed to establish {strategy} mount for sandbox '{alias}'."
+            if args.json:
+                print(json.dumps({"status": "error", "message": err}))
+            else:
+                print(f"[ERROR] {err}", file=sys.stderr)
+            return 1
+
+        host_path = link_res.get("host_path", win_path)
+        symlink_ok = bool(link_res.get("is_symlink"))
+        mapping = {
+            "name": alias,
+            "container_name": container_name,
+            "image": image,
+            "link_type": "reverse",
+            "platform": plat,
+            "mount_strategy": strategy,
+            "ssh_port": port,
+            "host_path": host_path,
+            "windows_path": host_path,
+            "mount_path": link_res.get("mount_path"),
+            "managed_workspace": link_res.get("managed_workspace"),
+            "created_volume": created_vol,
+            "volume_name": link_res.get("volume_name") or created_vol,
+            "symlink_created": symlink_ok,
+            "resources": resource_info,
+            "created_at": datetime.datetime.now().isoformat(),
+        }
+        result_data = {
+            "status": "success",
+            "name": alias,
+            "container_name": container_name,
+            "image": image,
+            "platform": plat,
+            "mount_strategy": strategy,
+            "ssh_port": port,
+            "host_path": host_path,
+            "windows_path": host_path,
+            "mount_path": link_res.get("mount_path"),
+            "managed_workspace": link_res.get("managed_workspace"),
+            "created_volume": created_vol,
+            "symlink_created": symlink_ok,
+            "resources": resource_info,
+            "link_type": "reverse",
+        }
+
+    # Save to registry
+    db["docker_mappings"] = [m for m in db["docker_mappings"] if m.get("name", "").lower() != alias.lower()]
     db["docker_mappings"].append(mapping)
     save_registry(db)
     _pending_containers.discard(container_name)
-
-    result_data = {
-        "status": "success",
-        "name": alias,
-        "container_name": container_name,
-        "image": image,
-        "ssh_port": port,
-        "windows_path": win_path,
-        "wsl_unc_path": wsl_unc,
-        "wsl_distro": distro,
-        "wsl_mount_path": wsl_mount_path,
-        "symlink_created": symlink_ok,
-        "resources": resource_info,
-        "link_type": "reverse"
-    }
 
     if args.json:
         print(json.dumps(result_data, indent=2))
     else:
         print(f"\n[SUCCESS] Sandbox '{alias}' is active and ready!")
-        print(f" -> Windows Workspace Path : {win_path}")
+        print(f" -> Host Workspace Path    : {result_data['host_path']}")
         print(f" -> Docker Container Target: {container_name}:/workspace")
+        print(f" -> Platform / Strategy    : {plat} / {strategy}")
         print(f" -> SSH Tunnel Port        : {port}")
-        print(f"\nAI agents and IDEs can now edit files directly at: {win_path}")
+        print(f"\nAI agents and IDEs can now edit files directly at: {result_data['host_path']}")
         print(f"Run commands inside sandbox with: python scripts/sandbox_manager.py exec {alias} -- <cmd>")
 
     return 0
@@ -638,26 +822,33 @@ def cmd_list(args: argparse.Namespace) -> int:
         # Inspect state
         chk = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", cname], capture_output=True, text=True)
         running = (chk.returncode == 0 and "true" in chk.stdout)
+        hpath = d.get("host_path") or d.get("windows_path")
         results.append({
             "name": d.get("name"),
             "type": "docker-reverse",
             "status": "running" if running else "stopped",
             "image": d.get("image", "unknown"),
             "container": cname,
+            "platform": d.get("platform") or ("windows" if d.get("wsl_distro") else get_platform_driver().platform_name),
+            "mount_strategy": d.get("mount_strategy"),
             "ssh_port": d.get("ssh_port"),
-            "windows_path": d.get("windows_path"),
+            "host_path": hpath,
+            "windows_path": hpath,
             "wsl_distro": d.get("wsl_distro"),
         })
 
     for w in wsl_mappings:
+        hpath = w.get("host_path") or w.get("windows_path")
         results.append({
             "name": w.get("name"),
-            "type": "wsl",
+            "type": "wsl" if w.get("wsl_distro") else "link",
             "status": "active",
             "image": None,
             "container": None,
+            "platform": w.get("platform") or ("windows" if w.get("wsl_distro") else get_platform_driver().platform_name),
             "ssh_port": None,
-            "windows_path": w.get("windows_path"),
+            "host_path": hpath,
+            "windows_path": hpath,
             "wsl_distro": w.get("wsl_distro"),
             "wsl_path": w.get("wsl_path"),
         })
@@ -669,10 +860,10 @@ def cmd_list(args: argparse.Namespace) -> int:
     print(f"\nRegistered Workspaces & Sandboxes ({len(results)}):")
     print("-" * 80)
     fmt = "{:<16} {:<15} {:<10} {:<18} {:<20}"
-    print(fmt.format("ALIAS", "TYPE", "STATUS", "DETAILS", "WINDOWS PATH"))
+    print(fmt.format("ALIAS", "TYPE", "STATUS", "DETAILS", "HOST PATH"))
     print("-" * 80)
     for r in results:
-        details = r.get("image") or r.get("wsl_distro") or ""
+        details = r.get("image") or r.get("wsl_distro") or r.get("platform") or ""
         if r.get("ssh_port"):
             details += f" (:{r['ssh_port']})"
         print(fmt.format(
@@ -680,7 +871,7 @@ def cmd_list(args: argparse.Namespace) -> int:
             r["type"][:14],
             r["status"],
             details[:17],
-            r["windows_path"] or ""
+            r.get("host_path") or ""
         ))
     print("-" * 80)
     return 0
@@ -693,20 +884,23 @@ def cmd_status(args: argparse.Namespace) -> int:
     if not target:
         wsl_target = next((m for m in db["wsl_mappings"] if m.get("name", "").lower() == name.lower()), None)
         if wsl_target:
-            path_exists = os.path.exists(wsl_target.get("windows_path", ""))
+            hpath = wsl_target.get("host_path") or wsl_target.get("windows_path", "")
+            path_exists = _path_exists_safe(hpath)
             data = {
                 "name": name,
-                "type": "wsl",
+                "type": "wsl" if wsl_target.get("wsl_distro") else "link",
                 "status": "healthy" if path_exists else "unreachable",
-                "windows_path": wsl_target.get("windows_path"),
+                "platform": wsl_target.get("platform") or ("windows" if wsl_target.get("wsl_distro") else get_platform_driver().platform_name),
+                "host_path": hpath,
+                "windows_path": hpath,
                 "wsl_path": wsl_target.get("wsl_path"),
-                "wsl_distro": wsl_target.get("wsl_distro")
+                "wsl_distro": wsl_target.get("wsl_distro"),
             }
             if args.json:
                 print(json.dumps(data, indent=2))
             else:
-                print(f"WSL Link '{name}': {data['status']}")
-                print(f"Path: {data['windows_path']} -> {data['wsl_path']}")
+                print(f"Link '{name}': {data['status']}")
+                print(f"Path: {data['host_path']} -> {data['wsl_path']}")
             return 0 if path_exists else 1
 
         err = f"No sandbox or workspace registered with name '{name}'."
@@ -717,9 +911,11 @@ def cmd_status(args: argparse.Namespace) -> int:
         return 1
 
     cname = target.get("container_name", "")
+    plat = target.get("platform") or ("windows" if target.get("wsl_distro") else get_platform_driver().platform_name)
+    strategy = target.get("mount_strategy")
     distro = target.get("wsl_distro", "Ubuntu-24.04")
     mnt = target.get("wsl_mount_path", "")
-    win_path = target.get("windows_path", "")
+    win_path = target.get("host_path") or target.get("windows_path", "")
 
     # 1. Container check
     chk = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", cname], capture_output=True, text=True)
@@ -728,11 +924,15 @@ def cmd_status(args: argparse.Namespace) -> int:
     # 2. Mount check
     m_healthy = False
     if c_running:
-        m_chk = wsl_run(distro, f'timeout 5 ls "{mnt}/workspace" >/dev/null 2>&1', timeout=10)
-        m_healthy = (m_chk.returncode == 0)
+        if plat == "windows":
+            m_chk = wsl_run(distro, f'timeout 5 ls "{mnt}/workspace" >/dev/null 2>&1', timeout=10)
+            m_healthy = (m_chk.returncode == 0)
+        else:
+            health = get_platform_driver(plat).check_link_health(target)
+            m_healthy = bool(health.get("healthy"))
 
-    # 3. Windows path check
-    w_accessible = os.path.exists(win_path)
+    # 3. Host path check
+    w_accessible = _path_exists_safe(win_path)
 
     overall = "healthy" if (c_running and m_healthy and w_accessible) else "degraded"
 
@@ -740,23 +940,29 @@ def cmd_status(args: argparse.Namespace) -> int:
         "name": name,
         "type": "docker-reverse",
         "overall_status": overall,
+        "platform": plat,
+        "mount_strategy": strategy,
         "container_running": c_running,
         "mount_healthy": m_healthy,
+        "host_path_accessible": w_accessible,
         "windows_path_accessible": w_accessible,
         "container_name": cname,
         "ssh_port": target.get("ssh_port"),
+        "host_path": win_path,
         "windows_path": win_path,
-        "wsl_mount_path": mnt,
-        "wsl_distro": distro
+        "wsl_mount_path": mnt if plat == "windows" else target.get("mount_path"),
+        "wsl_distro": distro if plat == "windows" else None,
+        "managed_workspace": target.get("managed_workspace"),
     }
 
     if args.json:
         print(json.dumps(data, indent=2))
     else:
         print(f"\nSandbox Status: {name} ({overall.upper()})")
+        print(f" - Platform/Strategy : {plat} / {strategy}")
         print(f" - Container Running : {c_running} ({cname})")
-        print(f" - WSL SSHFS Mount   : {m_healthy} ({mnt})")
-        print(f" - Windows Symlink   : {w_accessible} ({win_path})")
+        print(f" - Mount Healthy     : {m_healthy} ({data['wsl_mount_path'] or data['managed_workspace'] or ''})")
+        print(f" - Host Link         : {w_accessible} ({win_path})")
 
     return 0 if overall == "healthy" else 1
 
@@ -774,36 +980,92 @@ def cmd_heal(args: argparse.Namespace) -> int:
     for s in sandboxes:
         name = s.get("name")
         cname = s.get("container_name")
+        plat = s.get("platform") or ("windows" if s.get("wsl_distro") else get_platform_driver().platform_name)
+        strategy = s.get("mount_strategy")
         distro = s.get("wsl_distro")
         mnt = s.get("wsl_mount_path")
         port = s.get("ssh_port")
+        host_path = s.get("host_path") or s.get("windows_path", "")
 
-        print(f"[*] Checking health of sandbox '{name}'...")
-        # Check container
+        print(f"[*] Checking health of sandbox '{name}' ({plat})...")
         st = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", cname], capture_output=True, text=True)
         if st.returncode != 0:
             print(f"    [WARN] Container '{cname}' does not exist.")
             continue
 
+        restarted = False
         if "true" not in st.stdout:
             print(f"    -> Container stopped. Starting container...")
             subprocess.run(["docker", "start", cname], capture_output=True)
-            time.sleep(2)
+            restarted = True
+            time.sleep(1 if plat != "windows" else 2)
 
-        # Check mount
-        q_ws = shlex.quote(f"{mnt}/workspace")
-        healthy = wsl_run(distro, f'timeout 5 ls {q_ws} >/dev/null 2>&1', timeout=10).returncode == 0
-        if not healthy:
-            print(f"    -> Mount stale. Relaunching container sshd & remounting...")
-            subprocess.run(["docker", "exec", cname, "sh", "-c", "/usr/sbin/sshd 2>/dev/null; true"], capture_output=True)
-            r = wsl_run(distro, sshfs_mount_script(port, mnt), timeout=60)
-            if r.returncode == 0:
-                print(f"    [SUCCESS] Mount restored for '{name}'.")
-                healed_count += 1
+        if plat == "windows":
+            q_ws = shlex.quote(f"{mnt}/workspace")
+            healthy = wsl_run(distro, f'timeout 5 ls {q_ws} >/dev/null 2>&1', timeout=10).returncode == 0
+            if not healthy:
+                print(f"    -> Mount stale. Relaunching container sshd & remounting...")
+                subprocess.run(["docker", "exec", cname, "sh", "-c", "/usr/sbin/sshd 2>/dev/null; true"], capture_output=True)
+                r = wsl_run(distro, sshfs_mount_script(port, mnt), timeout=60)
+                if r.returncode == 0:
+                    print(f"    [SUCCESS] Mount restored for '{name}'.")
+                    healed_count += 1
+                else:
+                    print(f"    [ERROR] Could not restore mount: {r.stderr.strip()}", file=sys.stderr)
             else:
-                print(f"    [ERROR] Could not restore mount: {r.stderr.strip()}", file=sys.stderr)
+                if restarted:
+                    healed_count += 1
+                print(f"    -> Mount is healthy.")
         else:
-            print(f"    -> Mount is healthy.")
+            pdriver = get_platform_driver(plat)
+            health = pdriver.check_link_health(s)
+            if strategy in ("linux_sshfs", "sshfs"):
+                if not health.get("healthy"):
+                    print(f"    -> Mount stale. Relaunching container sshd & remounting via {strategy}...")
+                    subprocess.run(["docker", "exec", cname, "sh", "-c", "/usr/sbin/sshd 2>/dev/null; true"], capture_output=True)
+                    key_path, _ = ensure_local_ssh_key(SSH_KEY_NAME)
+                    link_res = pdriver.create_host_link(
+                        alias=name,
+                        host_target=Path(host_path),
+                        container_name=cname,
+                        bridge_port=port,
+                        mount_strategy=strategy,
+                        mount_point=s.get("mount_path"),
+                        ssh_key_path=str(key_path),
+                    )
+                    if link_res.get("mounted"):
+                        print(f"    [SUCCESS] Mount restored for '{name}'.")
+                        healed_count += 1
+                    else:
+                        print(f"    [ERROR] Could not restore {strategy} mount for '{name}'.", file=sys.stderr)
+                else:
+                    if restarted:
+                        healed_count += 1
+                    print(f"    -> Mount is healthy.")
+            else:
+                # linux_managed_volume, darwin_managed_bind, orbstack
+                needs_link = (not health.get("healthy")) and bool(host_path) and not (os.path.exists(host_path) and not os.path.islink(host_path))
+                if needs_link:
+                    print(f"    -> Restoring host link for '{name}' ({strategy})...")
+                    link_kwargs: Dict[str, Any] = {"mount_strategy": strategy}
+                    if s.get("managed_workspace"):
+                        link_kwargs["managed_workspace"] = s["managed_workspace"]
+                    if s.get("volume_name") or s.get("created_volume"):
+                        link_kwargs["volume_name"] = s.get("volume_name") or s.get("created_volume")
+                    pdriver.create_host_link(
+                        alias=name,
+                        host_target=Path(host_path),
+                        container_name=cname,
+                        bridge_port=port,
+                        **link_kwargs,
+                    )
+                    healed_count += 1
+                    print(f"    [SUCCESS] Host link restored for '{name}'.")
+                elif restarted:
+                    healed_count += 1
+                    print(f"    [SUCCESS] Container restarted and link is healthy.")
+                else:
+                    print(f"    -> Mount is healthy.")
 
     print(f"\n[DONE] Healed {healed_count} sandbox(es).")
     return 0
@@ -821,7 +1083,8 @@ def cmd_teardown(args: argparse.Namespace) -> int:
             print(f"[ERROR] {err}", file=sys.stderr)
         return 1
 
-    win_path = target.get("windows_path", "")
+    plat = target.get("platform") or ("windows" if target.get("wsl_distro") else get_platform_driver().platform_name)
+    win_path = target.get("host_path") or target.get("windows_path", "")
     distro = target.get("wsl_distro", "")
     mnt = target.get("wsl_mount_path", "")
     cname = target.get("container_name", "")
@@ -829,30 +1092,57 @@ def cmd_teardown(args: argparse.Namespace) -> int:
     if not args.json:
         print(f"[*] Tearing down sandbox '{alias}'...")
 
-    # 1. Remove Windows Symlink safely (ONLY remove if islink, NEVER regular directories)
+    # 1. Remove Host Symlink safely (ONLY remove if islink, NEVER regular directories)
     if win_path and os.path.islink(win_path):
         try:
-            os.rmdir(win_path)
+            _safe_remove_symlink(win_path)
             if not args.json:
-                print(f"    -> Windows symlink removed: {win_path}")
+                print(f"    -> Host symlink removed: {win_path}")
         except Exception as e:
             if not args.json:
                 print(f"    [WARN] Symlink removal failed: {e}")
-    elif win_path and os.path.exists(win_path):
+    elif win_path and _path_exists_safe(win_path):
         if not args.json:
             print(f"    [WARN] Target '{win_path}' is a regular directory/file, skipping removal for safety.", file=sys.stderr)
 
-    # 2. Unmount SSHFS in WSL
-    if distro and mnt:
-        unmount_wsl_sshfs(distro, mnt)
-        if not args.json:
-            print(f"    -> WSL SSHFS unmounted: {mnt}")
+    # 2. Unmount SSHFS / FUSE bridge
+    if plat == "windows" or (distro and mnt):
+        if distro and mnt:
+            unmount_wsl_sshfs(distro, mnt)
+            if not args.json:
+                print(f"    -> WSL SSHFS unmounted: {mnt}")
+    else:
+        get_platform_driver(plat).teardown_host_link(target)
+        if not args.json and target.get("mount_path"):
+            print(f"    -> Host mount cleaned: {target.get('mount_path')}")
 
     # 3. Stop and remove container (unless --keep-container)
     if not args.keep_container and cname:
         subprocess.run(["docker", "rm", "-f", cname], capture_output=True)
         if not args.json:
             print(f"    -> Docker container destroyed: {cname}")
+
+        # Safely clean managed workspace ONLY if strictly inside managed workspaces root
+        mw = target.get("managed_workspace")
+        if mw:
+            try:
+                mw_path = Path(mw).resolve()
+                root_path = get_managed_workspaces_dir().resolve()
+                if mw_path.parent == root_path and mw_path.exists():
+                    shutil.rmtree(mw_path, ignore_errors=True)
+                    if not args.json:
+                        print(f"    -> Managed workspace removed: {mw_path}")
+                elif mw_path.exists() and not args.json:
+                    print(f"    [WARN] Skipping managed_workspace outside root: {mw_path}", file=sys.stderr)
+            except Exception as e:
+                if not args.json:
+                    print(f"    [WARN] Managed workspace cleanup skipped: {e}", file=sys.stderr)
+
+        created_vol = target.get("created_volume")
+        if created_vol:
+            subprocess.run(["docker", "volume", "rm", created_vol], capture_output=True)
+            if not args.json:
+                print(f"    -> Docker volume removed: {created_vol}")
 
     # 4. Remove from registry
     db["docker_mappings"] = [m for m in db["docker_mappings"] if m.get("name", "").lower() != alias.lower()]
@@ -862,6 +1152,7 @@ def cmd_teardown(args: argparse.Namespace) -> int:
         "status": "success",
         "message": f"Sandbox '{alias}' successfully torn down.",
         "name": alias,
+        "platform": plat,
         "container_destroyed": not args.keep_container
     }
 
@@ -941,22 +1232,25 @@ def cmd_link(args: argparse.Namespace) -> int:
     driver = get_platform_driver()
     if driver.platform_name == "windows":
         return cmd_wsl_link(args)
-    alias = args.name
-    target = args.target
+    alias = args.name.strip()
+    if not validate_alias(alias):
+        print(f"[ERROR] Invalid alias '{alias}'. Must match ^[a-zA-Z0-9][a-zA-Z0-9_.-]{{0,62}}$.", file=sys.stderr)
+        return 1
+    target = args.target.strip()
     parent_dir = Path(args.parent) if args.parent else Path.cwd()
     host_path = parent_dir / alias
     try:
-        if host_path.exists():
-            if os.path.islink(host_path):
-                os.unlink(host_path)
-            else:
-                print(f"[ERROR] Host path '{host_path}' already exists and is not a symlink.", file=sys.stderr)
-                return 1
-        os.symlink(target, host_path, target_is_directory=True)
+        if os.path.islink(str(host_path)):
+            _safe_remove_symlink(str(host_path))
+        elif host_path.exists():
+            print(f"[ERROR] Host path '{host_path}' already exists and is not a symlink.", file=sys.stderr)
+            return 1
+        os.symlink(target, str(host_path), target_is_directory=True)
         db = load_registry()
         db["wsl_mappings"] = [m for m in db["wsl_mappings"] if m.get("name", "").lower() != alias.lower()]
         db["wsl_mappings"].append({
             "name": alias,
+            "host_path": str(host_path),
             "windows_path": str(host_path),
             "wsl_path": target,
             "platform": driver.platform_name
@@ -973,15 +1267,17 @@ def cmd_unlink(args: argparse.Namespace) -> int:
     driver = get_platform_driver()
     if driver.platform_name == "windows":
         return cmd_wsl_unlink(args)
-    alias = args.name
+    alias = args.name.strip()
     db = load_registry()
     target = next((m for m in db["wsl_mappings"] if m.get("name", "").lower() == alias.lower()), None)
     if not target:
         print(f"[ERROR] Mapping '{alias}' not found.", file=sys.stderr)
         return 1
-    host_path = target.get("windows_path", "")
+    host_path = target.get("host_path") or target.get("windows_path", "")
     if host_path and os.path.islink(host_path):
-        os.unlink(host_path)
+        _safe_remove_symlink(host_path)
+    elif host_path and _path_exists_safe(host_path):
+        print(f"[WARN] Target '{host_path}' is a regular directory, skipping removal for safety.", file=sys.stderr)
     db["wsl_mappings"] = [m for m in db["wsl_mappings"] if m.get("name", "").lower() != alias.lower()]
     save_registry(db)
     print(f"[SUCCESS] Link '{alias}' unlinked.")
@@ -994,16 +1290,30 @@ def cmd_unlink(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sandbox_manager.py",
-        description="Headless Reverse Docker Sandbox & WSL Linker CLI for AI Agents and Developers."
+        description="Cross-Platform Headless Docker Sandbox & Workspace Linker CLI for AI Agents and Developers."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     # create
-    p_create = sub.add_parser("create", help="Provision an isolated reverse Docker sandbox mapped to Windows.")
+    p_create = sub.add_parser("create", help="Provision an isolated Docker sandbox linked to the host OS.")
     p_create.add_argument("-n", "--name", "--alias", required=True, help="Unique sandbox alias/name")
     p_create.add_argument("-i", "--image", default="alpine:latest", help="Docker base image (default: alpine:latest)")
-    p_create.add_argument("-p", "--parent", default=None, help="Windows parent folder to project symlink (default: current working directory)")
-    p_create.add_argument("-d", "--distro", default=None, help="WSL 2 distribution for SSHFS bridge (default: autodetected Ubuntu)")
+    p_create.add_argument("-p", "--parent", default=None, help="Host parent folder to project symlink (default: current working directory)")
+    p_create.add_argument("-d", "--distro", default=None, help="WSL 2 distribution for SSHFS bridge on Windows (default: autodetected Ubuntu)")
+    p_create.add_argument(
+        "--mount-strategy",
+        default="auto",
+        choices=[
+            "auto",
+            "wsl_sshfs_junction",
+            "linux_sshfs",
+            "linux_managed_volume",
+            "orbstack",
+            "sshfs",
+            "darwin_managed_bind",
+        ],
+        help="Host-link mount strategy (default: auto-detect for current OS)",
+    )
     p_create.add_argument("-e", "--env", action="append", help="Environment variables (KEY=VALUE), can repeat")
     p_create.add_argument("--cpus", default=None, help="Limit CPU cores available to container (e.g. 1.5, 2.0)")
     p_create.add_argument("-m", "--memory", default=None, help="Limit container RAM ceiling (e.g. 512m, 2g, 4g)")
@@ -1022,23 +1332,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_exec.set_defaults(func=cmd_exec)
 
     # list
-    p_list = sub.add_parser("list", help="List all registered sandboxes and WSL links.")
+    p_list = sub.add_parser("list", help="List all registered sandboxes and workspace links.")
     p_list.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     p_list.set_defaults(func=cmd_list)
 
     # status
-    p_status = sub.add_parser("status", help="Inspect health of container, SSHFS mount, and Windows symlink.")
+    p_status = sub.add_parser("status", help="Inspect health of container, mount, and host link.")
     p_status.add_argument("name", help="Sandbox alias")
     p_status.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     p_status.set_defaults(func=cmd_status)
 
     # heal
-    p_heal = sub.add_parser("heal", help="Auto-reconnect stale SSHFS mounts and restart stopped containers.")
+    p_heal = sub.add_parser("heal", help="Auto-reconnect stale mounts, restore links, and restart stopped containers.")
     p_heal.add_argument("name", nargs="?", default=None, help="Optional sandbox alias to heal (default: all)")
     p_heal.set_defaults(func=cmd_heal)
 
     # teardown
-    p_tear = sub.add_parser("teardown", help="Cleanly unmount, remove Windows symlink, and destroy container.")
+    p_tear = sub.add_parser("teardown", help="Cleanly unmount, remove host symlink, and destroy container.")
     p_tear.add_argument("name", help="Sandbox alias")
     p_tear.add_argument("--keep-container", action="store_true", help="Keep the Docker container alive, only remove bridge & symlink")
     p_tear.add_argument("--json", action="store_true", help="Output machine-readable JSON")
