@@ -1,0 +1,71 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/anylink-core",
+    "crates/anylink-docker",
+    "crates/anylink-mesh",
+    "crates/anylink-transpile",
+    "crates/anylink-daemon",
+    "crates/anylink-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/fauzul-m/sandbox-linker"
+
+[workspace.dependencies]
+# Internal workspace crates
+anylink-core = { path = "crates/anylink-core" }
+anylink-docker = { path = "crates/anylink-docker" }
+anylink-mesh = { path = "crates/anylink-mesh" }
+anylink-transpile = { path = "crates/anylink-transpile" }
+anylink-daemon = { path = "crates/anylink-daemon" }
+
+# Core / error handling / serialization
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+
+# Async / Docker / streams
+tokio = { version = "1", features = ["full"] }
+bollard = "0.18"
+futures-util = "0.3"
+
+# CLI / logging
+clap = { version = "4", features = ["derive", "env"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Filesystem / DB / archives / utilities
+notify = "8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+regex = "1"
+dirs = "6"
+tempfile = "3"
+tar = "0.4"
+sha2 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+
+# Platform bindings
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+libc = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

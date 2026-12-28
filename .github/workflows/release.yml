@@ -1,0 +1,186 @@
+# Builds stripped AnyLink Rust CLI binaries for Linux (x86_64 & aarch64),
+# macOS (aarch64), and Windows (x86_64).
+#
+# Pushing a `v*` tag creates a DRAFT GitHub release with archives + SHA256SUMS.txt.
+# Manual `workflow_dispatch` supports building a subset via `systems: all|windows|mac|linux`.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      systems:
+        description: "Target platforms to build"
+        type: choice
+        options: ["all", "windows", "mac", "linux"]
+        default: "all"
+      version:
+        description: "Optional version override for manual builds (e.g. 0.1.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      targets: ${{ steps.meta.outputs.targets }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+
+      - id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          SYSTEMS: ${{ inputs.systems || 'all' }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            RAW_VER="${INPUT_VERSION#v}"
+          elif [[ "$REF_NAME" == v* ]]; then
+            RAW_VER="${REF_NAME#v}"
+          else
+            RAW_VER="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+            RAW_VER="${RAW_VER:-0.1.0}"
+          fi
+          echo "version=$RAW_VER" >> "$GITHUB_OUTPUT"
+
+          ALL_TARGETS='[
+            {"group":"linux","os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","ext":"","archive":"tar.gz"},
+            {"group":"linux","os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu","ext":"","archive":"tar.gz"},
+            {"group":"mac","os":"macos-latest","target":"aarch64-apple-darwin","ext":"","archive":"tar.gz"},
+            {"group":"windows","os":"windows-latest","target":"x86_64-pc-windows-msvc","ext":".exe","archive":"zip"}
+          ]'
+          FILTERED="$(jq -c --arg s "$SYSTEMS" '[.[] | select($s == "all" or .group == $s)]' <<< "$ALL_TARGETS")"
+          echo "targets=$FILTERED" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    name: Build (${{ matrix.item.target }})
+    runs-on: ${{ matrix.item.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        item: ${{ fromJson(needs.plan.outputs.targets) }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.item.target }}
+
+      - name: Cache Cargo Registry & Target
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-${{ matrix.item.target }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            release-${{ matrix.item.target }}-
+
+      - name: Build Stripped Release Binary
+        run: cargo build --release --target ${{ matrix.item.target }} -p anylink-cli
+
+      - name: Smoke Test Binary
+        shell: bash
+        run: |
+          BIN="target/${{ matrix.item.target }}/release/anylink${{ matrix.item.ext }}"
+          test -f "$BIN"
+          "$BIN" --version
+          "$BIN" doctor --json
+
+      - name: Package Archive
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          PKG="anylink-v${VERSION}-${{ matrix.item.target }}"
+          mkdir -p "$PKG"
+          cp "target/${{ matrix.item.target }}/release/anylink${{ matrix.item.ext }}" "$PKG/"
+          for doc in README.md LICENSE; do
+            if [ -f "$doc" ]; then cp "$doc" "$PKG/"; fi
+          done
+          if [ "${{ matrix.item.archive }}" = "zip" ]; then
+            7z a "${PKG}.zip" "$PKG" >/dev/null
+            ASSET="${PKG}.zip"
+          else
+            tar -czf "${PKG}.tar.gz" "$PKG"
+            ASSET="${PKG}.tar.gz"
+          fi
+          echo "ASSET=$ASSET" >> "$GITHUB_ENV"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: anylink-${{ matrix.item.target }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: 7
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Download All Built Archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          path: dist-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist-assets
+          shopt -s nullglob
+          ARCHIVES=( *.tar.gz *.zip )
+          if [ "${#ARCHIVES[@]}" -eq 0 ]; then
+            echo "No release archives found" >&2
+            exit 1
+          fi
+          sha256sum "${ARCHIVES[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload SHA256SUMS Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: SHA256SUMS
+          path: dist-assets/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Create Draft GitHub Release
+        run: |
+          cd dist-assets
+          shopt -s nullglob
+          FILES=( *.tar.gz *.zip SHA256SUMS.txt )
+          gh release create "$TAG" "${FILES[@]}" \
+            --draft \
+            --verify-tag \
+            --title "AnyLink ${TAG#v}" \
+            --generate-notes \
+            -R "$GITHUB_REPOSITORY"
