@@ -98,13 +98,13 @@ fn convert_inspect(resp: ContainerInspectResponse) -> ContainerInspectInfo {
     if let Some(ns) = resp.network_settings {
         if let Some(nets) = ns.networks {
             for (k, v) in nets {
-                if let Some(ip) = v.ip_address {
-                    if !ip.is_empty() {
-                        if ip_address.is_empty() {
-                            ip_address = ip.clone();
-                        }
-                        network_ips.insert(k, ip);
+                if let Some(ip) = v.ip_address
+                    && !ip.is_empty()
+                {
+                    if ip_address.is_empty() {
+                        ip_address = ip.clone();
                     }
+                    network_ips.insert(k, ip);
                 }
             }
         }
@@ -350,10 +350,10 @@ impl DockerBackend for BollardClient {
 
             let mut out = Vec::with_capacity(list.len());
             for item in list {
-                if let Some(id) = item.id {
-                    if let Ok(info) = self.inspect_container(&id).await {
-                        out.push(info);
-                    }
+                if let Some(id) = item.id
+                    && let Ok(info) = self.inspect_container(&id).await
+                {
+                    out.push(info);
                 }
             }
             Ok(out)

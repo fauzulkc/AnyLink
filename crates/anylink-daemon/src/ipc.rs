@@ -621,10 +621,10 @@ mod tests {
         handle.await.expect("server task clean exit");
 
         #[cfg(unix)]
-        if let IpcEndpoint::UnixSocket(ref path) = endpoint {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::remove_dir_all(parent);
-            }
+        if let IpcEndpoint::UnixSocket(ref path) = endpoint
+            && let Some(parent) = path.parent()
+        {
+            let _ = std::fs::remove_dir_all(parent);
         }
     }
 }

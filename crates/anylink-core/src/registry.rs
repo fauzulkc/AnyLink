@@ -14,10 +14,10 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Returns the canonical registry directory (`WSL_LINKER_CONFIG_DIR` or `~/.wsl-linker`).
 pub fn canonical_config_dir() -> Result<PathBuf> {
-    if let Ok(env_dir) = std::env::var("WSL_LINKER_CONFIG_DIR") {
-        if !env_dir.trim().is_empty() {
-            return Ok(PathBuf::from(env_dir));
-        }
+    if let Ok(env_dir) = std::env::var("WSL_LINKER_CONFIG_DIR")
+        && !env_dir.trim().is_empty()
+    {
+        return Ok(PathBuf::from(env_dir));
     }
     let home = dirs::home_dir()
         .ok_or_else(|| AnyLinkError::Platform("Could not resolve user home directory.".into()))?;
@@ -31,10 +31,10 @@ pub fn canonical_registry_path() -> Result<PathBuf> {
 
 /// Returns the experimental registry directory (`WSL_LINKER_EXPERIMENTAL_DIR` or `~/.wsl-linker-experimental`).
 pub fn experimental_config_dir() -> Result<PathBuf> {
-    if let Ok(env_dir) = std::env::var("WSL_LINKER_EXPERIMENTAL_DIR") {
-        if !env_dir.trim().is_empty() {
-            return Ok(PathBuf::from(env_dir));
-        }
+    if let Ok(env_dir) = std::env::var("WSL_LINKER_EXPERIMENTAL_DIR")
+        && !env_dir.trim().is_empty()
+    {
+        return Ok(PathBuf::from(env_dir));
     }
     let home = dirs::home_dir()
         .ok_or_else(|| AnyLinkError::Platform("Could not resolve user home directory.".into()))?;

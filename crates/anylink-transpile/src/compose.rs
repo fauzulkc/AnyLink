@@ -563,11 +563,10 @@ pub fn compose_file_to_mesh(
                         extra_yaml_to_json(&resources.extra),
                     );
                 }
-                if let Some(l) = &resources.limits {
-                    if !l.extra.is_empty() {
-                        deploy_extra
-                            .insert("limits_extra".to_string(), extra_yaml_to_json(&l.extra));
-                    }
+                if let Some(l) = &resources.limits
+                    && !l.extra.is_empty()
+                {
+                    deploy_extra.insert("limits_extra".to_string(), extra_yaml_to_json(&l.extra));
                 }
             }
             if !deploy_extra.is_empty() {

@@ -26,8 +26,8 @@ dependencies = [
 ]
 
 [project.urls]
-"Homepage" = "https://github.com/fauzul/wsl-linker"
-"Bug Tracker" = "https://github.com/fauzul/wsl-linker/issues"
+"Homepage" = "https://github.com/fauzulkc/AnyLink"
+"Bug Tracker" = "https://github.com/fauzulkc/AnyLink/issues"
 
 [project.scripts]
 anylink = "scripts.sandbox_manager:main"

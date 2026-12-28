@@ -594,12 +594,11 @@ async fn supervise_child(
                     break RunEnd::Crashed;
                 }
 
-                if let Lifetime::OnDemand(rule) = &spec.lifetime {
-                    if should_sleep(rule, now, up_since, last_used, inflight, recent_wakes) {
+                if let Lifetime::OnDemand(rule) = &spec.lifetime
+                    && should_sleep(rule, now, up_since, last_used, inflight, recent_wakes) {
                         update_status(shared, idx, |s| s.state = State::Draining);
                         break RunEnd::Slept;
                     }
-                }
             }
             _ = async { let _ = stop_rx.wait_for(|v| *v).await; } => {
                 break RunEnd::Stopping;

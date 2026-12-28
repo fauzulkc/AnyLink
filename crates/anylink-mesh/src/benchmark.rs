@@ -943,10 +943,10 @@ async fn run_resource_quota_stress(backend: &Arc<dyn DockerBackend>) -> Resource
     let workload = "import time; t0=time.perf_counter(); sum(i*i for i in range(1_000_000)); print(f'{time.perf_counter()-t0:.4f}')";
     let mut base_samples = Vec::with_capacity(3);
     for _ in 0..3 {
-        if let Ok(o) = exec_cmd(backend, adj_cpu, vec!["python3", "-c", workload]).await {
-            if let Ok(v) = o.stdout.trim().parse::<f64>() {
-                base_samples.push(v);
-            }
+        if let Ok(o) = exec_cmd(backend, adj_cpu, vec!["python3", "-c", workload]).await
+            && let Ok(v) = o.stdout.trim().parse::<f64>()
+        {
+            base_samples.push(v);
         }
     }
     let base_s = if base_samples.is_empty() {
@@ -969,10 +969,10 @@ async fn run_resource_quota_stress(backend: &Arc<dyn DockerBackend>) -> Resource
 
     let mut stress_samples = Vec::with_capacity(3);
     for _ in 0..3 {
-        if let Ok(o) = exec_cmd(backend, adj_cpu, vec!["python3", "-c", workload]).await {
-            if let Ok(v) = o.stdout.trim().parse::<f64>() {
-                stress_samples.push(v);
-            }
+        if let Ok(o) = exec_cmd(backend, adj_cpu, vec!["python3", "-c", workload]).await
+            && let Ok(v) = o.stdout.trim().parse::<f64>()
+        {
+            stress_samples.push(v);
         }
     }
     let stress_s = if stress_samples.is_empty() {

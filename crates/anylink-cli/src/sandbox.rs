@@ -91,11 +91,11 @@ fn setup_wsl_sshfs_mount(distro: &str, port: u16, wsl_mount_path: &str) -> anyho
     let script = ssh::wsl_sshfs_mount_script(port, wsl_mount_path, ssh::SSH_KEY_NAME);
     let mut mounted = false;
     for _ in 0..5 {
-        if let Ok(r) = wsl_run(distro, &script) {
-            if r.status.success() {
-                mounted = true;
-                break;
-            }
+        if let Ok(r) = wsl_run(distro, &script)
+            && r.status.success()
+        {
+            mounted = true;
+            break;
         }
         std::thread::sleep(Duration::from_secs(2));
     }
@@ -1023,12 +1023,11 @@ async fn cmd_teardown(args: SandboxTeardownArgs) -> i32 {
                 let _ = backend.volume_rm(vol).await;
             }
         }
-        if let Some(mw) = &target.managed_workspace {
-            if let Ok(root) = managed_workspaces_dir() {
-                if guard::assert_contained_workspace(&root, Path::new(mw)).is_ok() {
-                    let _ = std::fs::remove_dir_all(mw);
-                }
-            }
+        if let Some(mw) = &target.managed_workspace
+            && let Ok(root) = managed_workspaces_dir()
+            && guard::assert_contained_workspace(&root, Path::new(mw)).is_ok()
+        {
+            let _ = std::fs::remove_dir_all(mw);
         }
     }
 
@@ -1249,10 +1248,10 @@ pub fn handle_wsl(action: WslAction) -> i32 {
                 print_err(json, &e.to_string());
                 return 1;
             }
-            if let Err(e) = guard::validate_drive_fixed(&abs_win) {
-                if !json {
-                    eprintln!("[WARN] {e}");
-                }
+            if let Err(e) = guard::validate_drive_fixed(&abs_win)
+                && !json
+            {
+                eprintln!("[WARN] {e}");
             }
             let wsl_norm = format!(
                 "/{}",
@@ -1373,11 +1372,11 @@ pub fn handle_wsl(action: WslAction) -> i32 {
             };
             let entry = reg.mappings[i].clone();
             let p = Path::new(entry.effective_host_path());
-            if p.exists() || guard::is_symlink_or_junction(p) {
-                if let Err(e) = guard::safe_remove_symlink(p) {
-                    print_err(json, &format!("Safety abort: {e}"));
-                    return 1;
-                }
+            if (p.exists() || guard::is_symlink_or_junction(p))
+                && let Err(e) = guard::safe_remove_symlink(p)
+            {
+                print_err(json, &format!("Safety abort: {e}"));
+                return 1;
             }
             reg.mappings.remove(i);
             if let Err(e) = save_canonical_registry(&reg) {

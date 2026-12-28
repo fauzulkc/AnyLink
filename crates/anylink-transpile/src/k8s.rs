@@ -291,15 +291,14 @@ pub fn kubernetes_docs_to_mesh(
                     } else if let Some(sec_ref) = imap
                         .get(YamlValue::String("secretRef".into()))
                         .and_then(YamlValue::as_mapping)
+                        && let Some(sec_name) = get_str(sec_ref, "name")
                     {
-                        if let Some(sec_name) = get_str(sec_ref, "name") {
-                            if let Some(data) = secrets.get(sec_name) {
-                                for (k, v) in data {
-                                    env_map.insert(format!("{prefix}{k}"), v.clone());
-                                }
-                            } else {
-                                unresolved_env.push(yaml_to_json(item));
+                        if let Some(data) = secrets.get(sec_name) {
+                            for (k, v) in data {
+                                env_map.insert(format!("{prefix}{k}"), v.clone());
                             }
+                        } else {
+                            unresolved_env.push(yaml_to_json(item));
                         }
                     }
                 }
@@ -422,21 +421,20 @@ pub fn kubernetes_docs_to_mesh(
                 .map(|sp| sp.ports.clone())
                 .unwrap_or_default();
 
-            if ports.is_empty() {
-                if let Some(cports) = cmap
+            if ports.is_empty()
+                && let Some(cports) = cmap
                     .get(YamlValue::String("ports".into()))
                     .and_then(YamlValue::as_sequence)
-                {
-                    for cp in cports {
-                        if let Some(num) = cp.get("containerPort").and_then(YamlValue::as_u64) {
-                            let proto = cp
-                                .get("protocol")
-                                .and_then(YamlValue::as_str)
-                                .filter(|pr| !pr.eq_ignore_ascii_case("TCP"))
-                                .map(|pr| format!("/{}", pr.to_ascii_lowercase()))
-                                .unwrap_or_default();
-                            ports.push(format!("{num}:{num}{proto}"));
-                        }
+            {
+                for cp in cports {
+                    if let Some(num) = cp.get("containerPort").and_then(YamlValue::as_u64) {
+                        let proto = cp
+                            .get("protocol")
+                            .and_then(YamlValue::as_str)
+                            .filter(|pr| !pr.eq_ignore_ascii_case("TCP"))
+                            .map(|pr| format!("/{}", pr.to_ascii_lowercase()))
+                            .unwrap_or_default();
+                        ports.push(format!("{num}:{num}{proto}"));
                     }
                 }
             }
@@ -487,10 +485,10 @@ pub fn kubernetes_docs_to_mesh(
             ];
             let mut extra_c = serde_json::Map::new();
             for (k, v) in cmap {
-                if let Some(ks) = k.as_str() {
-                    if !known_c_keys.contains(&ks) {
-                        extra_c.insert(ks.to_string(), yaml_to_json(v));
-                    }
+                if let Some(ks) = k.as_str()
+                    && !known_c_keys.contains(&ks)
+                {
+                    extra_c.insert(ks.to_string(), yaml_to_json(v));
                 }
             }
             if !extra_c.is_empty() {
@@ -618,10 +616,10 @@ pub fn mesh_to_kubernetes(
             YamlValue::String("limits".into()),
             YamlValue::Mapping(limits),
         );
-        if let Some(JsonValue::Object(orig_res)) = svc._passthrough.get(PASSTHROUGH_K8S_RESOURCES) {
-            if let Some(reqs) = orig_res.get("requests") {
-                resources.insert(YamlValue::String("requests".into()), json_to_yaml(reqs));
-            }
+        if let Some(JsonValue::Object(orig_res)) = svc._passthrough.get(PASSTHROUGH_K8S_RESOURCES)
+            && let Some(reqs) = orig_res.get("requests")
+        {
+            resources.insert(YamlValue::String("requests".into()), json_to_yaml(reqs));
         }
         container.insert(
             YamlValue::String("resources".into()),
@@ -925,12 +923,12 @@ pub(crate) fn decode_base64(input: &str) -> std::result::Result<String, String> 
     if filtered.is_empty() {
         return Ok(String::new());
     }
-    if filtered.len() % 4 != 0 {
+    if !filtered.len().is_multiple_of(4) {
         return Err("length must be a multiple of 4".to_string());
     }
 
     let mut out = Vec::with_capacity((filtered.len() / 4) * 3);
-    for chunk in filtered.chunks_exact(4) {
+    for chunk in filtered.as_chunks::<4>().0 {
         let mut vals = [0u8; 4];
         let mut pad = 0usize;
         for (idx, &b) in chunk.iter().enumerate() {

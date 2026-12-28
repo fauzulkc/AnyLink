@@ -29,13 +29,15 @@ pub fn decode_wsl_output(bytes: &[u8]) -> String {
     // UTF-16LE BOM
     let is_utf16le = bytes.starts_with(&[0xFF, 0xFE])
         || (bytes.len() >= 2
-            && bytes.len() % 2 == 0
+            && bytes.len().is_multiple_of(2)
             && bytes.iter().skip(1).step_by(2).take(16).any(|&b| b == 0));
 
     if is_utf16le {
         let slice = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);
         let units: Vec<u16> = slice
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         String::from_utf16_lossy(&units)

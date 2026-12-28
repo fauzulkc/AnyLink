@@ -57,20 +57,20 @@ pub async fn handle_daemon(action: DaemonAction) -> i32 {
             } else {
                 // Already running?
                 let ping = DaemonRequest::new(DaemonCommand::Ping);
-                if let Ok(resp) = ipc::send_request(&ep, &ping).await {
-                    if resp.ok {
-                        let out = json!({
-                            "status": "already_running",
-                            "endpoint": ep.display_string(),
-                            "payload": resp.payload,
-                        });
-                        if json {
-                            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-                        } else {
-                            println!("Daemon already running at {}", ep.display_string());
-                        }
-                        return 0;
+                if let Ok(resp) = ipc::send_request(&ep, &ping).await
+                    && resp.ok
+                {
+                    let out = json!({
+                        "status": "already_running",
+                        "endpoint": ep.display_string(),
+                        "payload": resp.payload,
+                    });
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+                    } else {
+                        println!("Daemon already running at {}", ep.display_string());
                     }
+                    return 0;
                 }
 
                 let exe = match std::env::current_exe() {
@@ -107,12 +107,12 @@ pub async fn handle_daemon(action: DaemonAction) -> i32 {
                 let mut ready = false;
                 let mut ping_payload = serde_json::Value::Null;
                 for _ in 0..40 {
-                    if let Ok(resp) = ipc::send_request(&ep, &ping).await {
-                        if resp.ok {
-                            ready = true;
-                            ping_payload = resp.payload;
-                            break;
-                        }
+                    if let Ok(resp) = ipc::send_request(&ep, &ping).await
+                        && resp.ok
+                    {
+                        ready = true;
+                        ping_payload = resp.payload;
+                        break;
                     }
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }

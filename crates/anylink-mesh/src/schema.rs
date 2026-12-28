@@ -96,10 +96,10 @@ impl MeshTopology {
             )));
         }
 
-        if let Some(subnet) = self.network.subnet.as_deref().map(str::trim) {
-            if !subnet.is_empty() {
-                validate_cidr(subnet)?;
-            }
+        if let Some(subnet) = self.network.subnet.as_deref().map(str::trim)
+            && !subnet.is_empty()
+        {
+            validate_cidr(subnet)?;
         }
 
         if self.services.is_empty() {

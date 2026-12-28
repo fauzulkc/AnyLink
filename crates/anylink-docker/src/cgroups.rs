@@ -246,12 +246,12 @@ pub fn resolve_cgroups(limits: &CgroupLimits) -> Result<ResolvedCgroups> {
         _ => memory_bytes,
     };
 
-    if let (Some(mem), Some(swap)) = (memory_bytes, memory_swap_bytes) {
-        if swap < mem {
-            return Err(DockerError::Validation(format!(
-                "Invalid --memory-swap: swap ({swap} bytes) must be >= memory ({mem} bytes)."
-            )));
-        }
+    if let (Some(mem), Some(swap)) = (memory_bytes, memory_swap_bytes)
+        && swap < mem
+    {
+        return Err(DockerError::Validation(format!(
+            "Invalid --memory-swap: swap ({swap} bytes) must be >= memory ({mem} bytes)."
+        )));
     }
 
     let pids_limit = match limits.pids_limit {

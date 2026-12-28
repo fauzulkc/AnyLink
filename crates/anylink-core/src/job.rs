@@ -140,10 +140,10 @@ mod imp {
                     return Err(err);
                 }
             }
-            if let Ok(mut list) = self.pgids.lock() {
-                if !list.contains(&pgid) {
-                    list.push(pgid);
-                }
+            if let Ok(mut list) = self.pgids.lock()
+                && !list.contains(&pgid)
+            {
+                list.push(pgid);
             }
             Ok(())
         }

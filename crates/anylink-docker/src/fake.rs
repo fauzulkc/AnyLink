@@ -480,12 +480,12 @@ impl DockerBackend for FakeDockerBackend {
     fn network_create(&self, spec: NetworkCreateSpec) -> BoxFuture<'_, Result<NetworkInfo>> {
         Box::pin(async move {
             let mut state = self.state.lock().unwrap();
-            if let Some(subnet) = &spec.subnet {
-                if state.overlapping_subnets.contains(subnet) {
-                    return Err(DockerError::IpamOverlap(format!(
-                        "Pool overlaps with other one on this address space ({subnet})"
-                    )));
-                }
+            if let Some(subnet) = &spec.subnet
+                && state.overlapping_subnets.contains(subnet)
+            {
+                return Err(DockerError::IpamOverlap(format!(
+                    "Pool overlaps with other one on this address space ({subnet})"
+                )));
             }
             if state.networks.contains_key(&spec.name) {
                 return Err(DockerError::Conflict(format!(

@@ -427,10 +427,11 @@ impl MeshOrchestrator {
 
         // 3. Remove network
         let mut removed_networks = Vec::new();
-        if let Some(net) = net_name {
-            if !net.is_empty() && self.backend.network_rm(&net).await.is_ok() {
-                removed_networks.push(net);
-            }
+        if let Some(net) = net_name
+            && !net.is_empty()
+            && self.backend.network_rm(&net).await.is_ok()
+        {
+            removed_networks.push(net);
         }
 
         // 4. Remove state file
@@ -601,16 +602,17 @@ impl MeshOrchestrator {
 
         let mut healed = Vec::new();
 
-        if let Some(net) = net_name.as_deref() {
-            if !net.is_empty() && self.backend.network_inspect(net).await.is_err() {
-                let driver = topology
-                    .as_ref()
-                    .map(MeshTopology::resolved_driver)
-                    .unwrap_or("bridge");
-                let subnet = topology.as_ref().and_then(|t| t.network.subnet.as_deref());
-                let _ = self.ensure_network(net, driver, subnet).await?;
-                healed.push(format!("recreated_network:{net}"));
-            }
+        if let Some(net) = net_name.as_deref()
+            && !net.is_empty()
+            && self.backend.network_inspect(net).await.is_err()
+        {
+            let driver = topology
+                .as_ref()
+                .map(MeshTopology::resolved_driver)
+                .unwrap_or("bridge");
+            let subnet = topology.as_ref().and_then(|t| t.network.subnet.as_deref());
+            let _ = self.ensure_network(net, driver, subnet).await?;
+            healed.push(format!("recreated_network:{net}"));
         }
 
         let Some(st) = state else {
@@ -621,10 +623,10 @@ impl MeshOrchestrator {
         };
 
         for (svc_name, entry) in &st.containers {
-            if let Some(target) = target_service {
-                if svc_name != target {
-                    continue;
-                }
+            if let Some(target) = target_service
+                && svc_name != target
+            {
+                continue;
             }
             let is_running = self
                 .backend
@@ -736,11 +738,11 @@ async fn provision_single_service(
     // Verify container stays running (up to 20 x 50ms = 1s)
     let mut running = false;
     for _ in 0..20 {
-        if let Ok(info) = backend.inspect_container(&cname).await {
-            if info.running {
-                running = true;
-                break;
-            }
+        if let Ok(info) = backend.inspect_container(&cname).await
+            && info.running
+        {
+            running = true;
+            break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -783,10 +785,10 @@ fn resolve_target_container(mesh_file: &Path, target: &str) -> String {
             return target.to_string();
         }
     }
-    if let Ok(topo) = load_topology(mesh_file) {
-        if let Some(cfg) = topo.services.get(target) {
-            return cfg.resolved_container_name(&topo.resolved_mesh_name(), target);
-        }
+    if let Ok(topo) = load_topology(mesh_file)
+        && let Some(cfg) = topo.services.get(target)
+    {
+        return cfg.resolved_container_name(&topo.resolved_mesh_name(), target);
     }
     target.to_string()
 }

@@ -126,11 +126,10 @@ impl PlatformDriver for LinuxPlatformDriver {
                             &opts,
                         ])
                         .output()
+                        && out.status.success()
                     {
-                        if out.status.success() {
-                            mounted = true;
-                            break;
-                        }
+                        mounted = true;
+                        break;
                     }
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }
@@ -180,17 +179,17 @@ impl PlatformDriver for LinuxPlatformDriver {
         if !host_path.is_empty() && guard::is_symlink_or_junction(Path::new(host_path)) {
             let _ = guard::safe_remove_symlink(Path::new(host_path));
         }
-        if mapping.mount_strategy.as_deref() == Some("linux_sshfs") {
-            if let Some(mnt) = &mapping.mount_path {
-                if cfg!(target_os = "linux") {
-                    let first = spawn::command("fusermount3").args(["-uz", mnt]).output();
-                    let ok = first.map(|o| o.status.success()).unwrap_or(false);
-                    if !ok {
-                        let _ = spawn::command("fusermount").args(["-uz", mnt]).output();
-                    }
+        if mapping.mount_strategy.as_deref() == Some("linux_sshfs")
+            && let Some(mnt) = &mapping.mount_path
+        {
+            if cfg!(target_os = "linux") {
+                let first = spawn::command("fusermount3").args(["-uz", mnt]).output();
+                let ok = first.map(|o| o.status.success()).unwrap_or(false);
+                if !ok {
+                    let _ = spawn::command("fusermount").args(["-uz", mnt]).output();
                 }
-                let _ = std::fs::remove_dir(mnt);
             }
+            let _ = std::fs::remove_dir(mnt);
         }
         Ok(true)
     }

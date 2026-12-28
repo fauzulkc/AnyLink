@@ -221,10 +221,10 @@ fn write_json(path: &Path, mesh: &MeshManifest) -> Result<()> {
 }
 
 fn write_text(path: &Path, content: &str) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|e| TranspileError::io(parent, e))?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| TranspileError::io(parent, e))?;
     }
     std::fs::write(path, content).map_err(|e| TranspileError::io(path, e))
 }

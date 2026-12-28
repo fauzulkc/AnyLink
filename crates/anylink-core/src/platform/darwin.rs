@@ -99,13 +99,12 @@ impl PlatformDriver for DarwinPlatformDriver {
                     target_str.clone(),
                 ];
                 let mut mounted = false;
-                if cfg!(target_os = "macos") {
-                    if let Ok(out) = spawn::command("/sbin/mount_nfs")
+                if cfg!(target_os = "macos")
+                    && let Ok(out) = spawn::command("/sbin/mount_nfs")
                         .args(["-o", &opts, "127.0.0.1:/workspace", &target_str])
                         .output()
-                    {
-                        mounted = out.status.success();
-                    }
+                {
+                    mounted = out.status.success();
                 }
                 Ok(HostLinkResult {
                     platform: "darwin".to_string(),
@@ -183,11 +182,10 @@ impl PlatformDriver for DarwinPlatformDriver {
                                 &opts,
                             ])
                             .output()
+                            && out.status.success()
                         {
-                            if out.status.success() {
-                                mounted = true;
-                                break;
-                            }
+                            mounted = true;
+                            break;
                         }
                         std::thread::sleep(std::time::Duration::from_secs(1));
                     }
@@ -230,18 +228,18 @@ impl PlatformDriver for DarwinPlatformDriver {
                 (!host_path.is_empty() && !guard::is_symlink_or_junction(Path::new(host_path)))
                     .then_some(host_path)
             });
-        if let Some(m) = mnt {
-            if Path::new(m).exists() {
-                if cfg!(target_os = "macos") {
-                    let _ = spawn::command("/sbin/umount").arg(m).output();
-                    if Path::new(m).exists() {
-                        let _ = spawn::command("diskutil")
-                            .args(["unmount", "force", m])
-                            .output();
-                    }
+        if let Some(m) = mnt
+            && Path::new(m).exists()
+        {
+            if cfg!(target_os = "macos") {
+                let _ = spawn::command("/sbin/umount").arg(m).output();
+                if Path::new(m).exists() {
+                    let _ = spawn::command("diskutil")
+                        .args(["unmount", "force", m])
+                        .output();
                 }
-                let _ = std::fs::remove_dir(m);
             }
+            let _ = std::fs::remove_dir(m);
         }
         Ok(true)
     }
