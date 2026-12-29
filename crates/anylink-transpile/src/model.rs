@@ -149,7 +149,7 @@ pub struct MeshService {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
 
-    #[serde(default = "default_command")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub command: Vec<String>,
 
     #[serde(default, alias = "env")]
@@ -205,14 +205,6 @@ pub struct MeshService {
     /// Lossless passthrough metadata (original long-form volumes, probes, labels, extras).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub _passthrough: BTreeMap<String, JsonValue>,
-}
-
-fn default_command() -> Vec<String> {
-    vec![
-        "tail".to_string(),
-        "-f".to_string(),
-        "/dev/null".to_string(),
-    ]
 }
 
 fn default_cpus() -> f64 {

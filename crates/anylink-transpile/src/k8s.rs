@@ -242,11 +242,7 @@ pub fn kubernetes_docs_to_mesh(
             let mut command = match cmap.get(YamlValue::String("command".into())) {
                 Some(YamlValue::Sequence(seq)) => seq.iter().map(yaml_value_to_string).collect(),
                 Some(YamlValue::String(s)) => vec![s.clone()],
-                _ => vec![
-                    "tail".to_string(),
-                    "-f".to_string(),
-                    "/dev/null".to_string(),
-                ],
+                _ => Vec::new(),
             };
             if let Some(YamlValue::Sequence(args)) = cmap.get(YamlValue::String("args".into())) {
                 if cmap.contains_key(YamlValue::String("command".into())) {

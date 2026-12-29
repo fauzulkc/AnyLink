@@ -381,7 +381,9 @@ pub async fn handle_mesh(action: MeshAction) -> i32 {
                             out_file.display()
                         );
                     }
-                    if report.status.eq_ignore_ascii_case("PASS") {
+                    if report.status.eq_ignore_ascii_case("PASSED")
+                        || report.status.eq_ignore_ascii_case("PASS")
+                    {
                         0
                     } else {
                         1

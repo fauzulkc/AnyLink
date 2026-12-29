@@ -329,7 +329,7 @@ pub struct ServiceConfig {
     /// Accepts both `"env"` and `"environment"` keys.
     #[serde(default, alias = "environment")]
     pub env: BTreeMap<String, String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_depends_on")]
     pub depends_on: Vec<String>,
     #[serde(default)]
     pub storage_opt: Vec<String>,
@@ -364,25 +364,27 @@ impl ServiceConfig {
 
     pub fn resolved_command(&self) -> Vec<String> {
         match &self.command {
-            Some(spec) => {
-                let args = spec.to_args();
-                if args.is_empty() {
-                    default_keepalive_cmd()
-                } else {
-                    args
-                }
-            }
-            None => default_keepalive_cmd(),
+            Some(spec) => spec.to_args(),
+            None => Vec::new(),
         }
     }
 }
 
-fn default_keepalive_cmd() -> Vec<String> {
-    vec![
-        "tail".to_string(),
-        "-f".to_string(),
-        "/dev/null".to_string(),
-    ]
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DependsOnInput {
+    List(Vec<String>),
+    Map(BTreeMap<String, serde_json::Value>),
+}
+
+fn deserialize_depends_on<'de, D>(deserializer: D) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match DependsOnInput::deserialize(deserializer)? {
+        DependsOnInput::List(list) => Ok(list),
+        DependsOnInput::Map(map) => Ok(map.into_keys().collect()),
+    }
 }
 
 /// Container record persisted inside `.mesh_state.json`.
@@ -553,6 +555,39 @@ mod tests {
         )
         .unwrap();
         assert!(cycle.dependency_tiers().is_err());
+    }
+
+    #[test]
+    fn parses_map_depends_on_and_preserves_empty_command() {
+        let json = r#"{
+            "name": "shop",
+            "services": {
+                "postgres": { "image": "postgres:16-alpine" },
+                "redis": { "image": "redis:7-alpine" },
+                "api": {
+                    "image": "python:3.12-alpine",
+                    "depends_on": {
+                        "postgres": { "condition": "service_healthy" },
+                        "redis": {}
+                    }
+                }
+            }
+        }"#;
+        let topo: MeshTopology = serde_json::from_str(json).unwrap();
+        topo.validate().unwrap();
+        assert!(topo.services["postgres"].resolved_command().is_empty());
+        assert_eq!(
+            topo.services["api"].depends_on,
+            vec!["postgres".to_string(), "redis".to_string()]
+        );
+        let tiers = topo.dependency_tiers().unwrap();
+        assert_eq!(
+            tiers,
+            vec![
+                vec!["postgres".to_string(), "redis".to_string()],
+                vec!["api".to_string()]
+            ]
+        );
     }
 
     #[test]

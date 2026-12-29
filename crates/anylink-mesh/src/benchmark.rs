@@ -447,6 +447,18 @@ async fn run_integration_suite(
     let _ = backend.remove_container(c2, true).await;
     let _ = backend.volume_rm(vol_name).await;
 
+    // IT-03..IT-08: Use canonical producer/consumer checks when present, or
+    // topology-agnostic checks for custom multi-service meshes.
+    let topology = crate::schema::load_topology(mesh_file).ok();
+    let has_canonical = topology.as_ref().is_some_and(|t| {
+        t.services.contains_key("producer") && t.services.contains_key("consumer")
+    });
+
+    if !has_canonical && let Some(topo) = topology {
+        return run_generic_integration_suite(backend, orchestrator, mesh_file, &topo, results)
+            .await;
+    }
+
     // IT-03: Producer and Consumer Spawn
     let t0 = Instant::now();
     let up_res = orchestrator.up(mesh_file).await;
@@ -618,6 +630,343 @@ async fn run_integration_suite(
     });
 
     (results, handoff_ms)
+}
+
+async fn run_generic_integration_suite(
+    backend: &Arc<dyn DockerBackend>,
+    orchestrator: &MeshOrchestrator,
+    mesh_file: &Path,
+    topo: &crate::schema::MeshTopology,
+    mut results: Vec<IntegrationTestResult>,
+) -> (Vec<IntegrationTestResult>, f64) {
+    let mesh_name = topo.resolved_mesh_name();
+    let svc_entries: Vec<(String, crate::schema::ServiceConfig)> = topo
+        .services
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+
+    // IT-03: Spawn all services declared in topology
+    let t0 = Instant::now();
+    let up_res = orchestrator.up(mesh_file).await;
+    let d_ms = elapsed_ms(t0);
+    let mut running_count = 0usize;
+    if up_res.is_ok() {
+        for (svc_name, svc_cfg) in &svc_entries {
+            let cname = svc_cfg.resolved_container_name(&mesh_name, svc_name);
+            if backend
+                .inspect_container(&cname)
+                .await
+                .map(|info| info.running)
+                .unwrap_or(false)
+            {
+                running_count += 1;
+            }
+        }
+    }
+    let it03 = up_res.is_ok() && running_count == svc_entries.len();
+    results.push(IntegrationTestResult {
+        name: "test_mesh_services_spawn".to_string(),
+        description: "Spawn all services declared in topology with cgroup resource limits"
+            .to_string(),
+        status: pass_fail(it03),
+        duration_ms: d_ms,
+        details: format!(
+            "{running_count}/{} services healthy and running in {:.2}s",
+            svc_entries.len(),
+            d_ms / 1000.0
+        ),
+    });
+
+    // IT-04: Independent exec inside each service container
+    let t0 = Instant::now();
+    let mut exec_ok = 0usize;
+    for svc_name in topo.services.keys() {
+        let ok = orchestrator
+            .exec(
+                mesh_file,
+                svc_name,
+                vec!["sh".into(), "-c".into(), "echo ready".into()],
+                None,
+                None,
+            )
+            .await
+            .map(|r| r.exit_code == 0)
+            .unwrap_or(false);
+        if ok {
+            exec_ok += 1;
+        }
+    }
+    let it04 = !svc_entries.is_empty() && exec_ok == svc_entries.len();
+    results.push(IntegrationTestResult {
+        name: "test_exec_in_each_container".to_string(),
+        description: "Execute commands independently inside each mesh service".to_string(),
+        status: pass_fail(it04),
+        duration_ms: elapsed_ms(t0),
+        details: format!(
+            "{exec_ok}/{} service exec checks succeeded with exit code 0",
+            svc_entries.len()
+        ),
+    });
+
+    // IT-05: Internal DNS resolution across two distinct services
+    let t0 = Instant::now();
+    let (it05, dns_detail) = if svc_entries.len() >= 2 {
+        let (svc_a, cfg_a) = &svc_entries[0];
+        let (svc_b, _) = &svc_entries[1];
+        let cname_a = cfg_a.resolved_container_name(&mesh_name, svc_a);
+        let cmd = format!(
+            "getent hosts {svc_a} >/dev/null 2>&1 || getent hosts {cname_a} >/dev/null 2>&1"
+        );
+        let ok = orchestrator
+            .exec(
+                mesh_file,
+                svc_b,
+                vec!["sh".into(), "-c".into(), cmd],
+                None,
+                None,
+            )
+            .await
+            .map(|r| r.exit_code == 0)
+            .unwrap_or(false);
+        (
+            ok,
+            format!("Resolved '{svc_a}' ({cname_a}) from '{svc_b}' via Docker internal DNS"),
+        )
+    } else if let Some((svc_a, _)) = svc_entries.first() {
+        let ok = orchestrator
+            .exec(
+                mesh_file,
+                svc_a,
+                vec!["sh".into(), "-c".into(), "getent hosts localhost".into()],
+                None,
+                None,
+            )
+            .await
+            .map(|r| r.exit_code == 0)
+            .unwrap_or(false);
+        (
+            ok,
+            format!("Resolved localhost inside single service '{svc_a}'"),
+        )
+    } else {
+        (false, "No services in topology".to_string())
+    };
+    results.push(IntegrationTestResult {
+        name: "test_internal_dns_and_connectivity".to_string(),
+        description: "Verify Docker embedded DNS resolution between mesh services".to_string(),
+        status: pass_fail(it05),
+        duration_ms: elapsed_ms(t0),
+        details: dns_detail,
+    });
+
+    // IT-06: Shared volume handoff (or single-service atomic marker fallback)
+    let t0 = Instant::now();
+    let shared_pair = find_shared_volume_pair(&svc_entries);
+    let (it06, handoff_ms, handoff_detail) = if let Some((vol_name, svc_a, path_a, svc_b, path_b)) =
+        shared_pair
+    {
+        let marker = format!("anylink_handoff_{}", Utc::now().timestamp_millis());
+        let file_a = format!("{}/{marker}.json", path_a.trim_end_matches('/'));
+        let file_b = format!("{}/{marker}.json", path_b.trim_end_matches('/'));
+        let h_start = Instant::now();
+        let w_ok = orchestrator
+            .exec(
+                mesh_file,
+                &svc_a,
+                vec![
+                    "sh".into(),
+                    "-c".into(),
+                    format!("mkdir -p {path_a} && printf '{{\"marker\":\"{marker}\"}}' > {file_a}.tmp && mv {file_a}.tmp {file_a}"),
+                ],
+                None,
+                None,
+            )
+            .await
+            .map(|r| r.exit_code == 0)
+            .unwrap_or(false);
+        let r_ok = w_ok
+            && orchestrator
+                .exec(
+                    mesh_file,
+                    &svc_b,
+                    vec![
+                        "sh".into(),
+                        "-c".into(),
+                        format!("cat {file_b} && rm -f {file_b}"),
+                    ],
+                    None,
+                    None,
+                )
+                .await
+                .map(|r| r.exit_code == 0 && r.stdout.contains(&marker))
+                .unwrap_or(false);
+        let dt_ms = round_decimals(h_start.elapsed().as_secs_f64() * 1000.0, 2);
+        (
+            r_ok && dt_ms < 500.0,
+            dt_ms,
+            format!(
+                "Atomic marker handoff on shared volume '{vol_name}' ({svc_a} -> {svc_b}) in {dt_ms:.2}ms"
+            ),
+        )
+    } else if let Some((svc_a, _)) = svc_entries.first() {
+        let marker = format!("anylink_local_{}", Utc::now().timestamp_millis());
+        let h_start = Instant::now();
+        let ok = orchestrator
+            .exec(
+                mesh_file,
+                svc_a,
+                vec![
+                    "sh".into(),
+                    "-c".into(),
+                    format!("printf '{marker}' > /tmp/{marker}.tmp && mv /tmp/{marker}.tmp /tmp/{marker} && cat /tmp/{marker} && rm -f /tmp/{marker}"),
+                ],
+                None,
+                None,
+            )
+            .await
+            .map(|r| r.exit_code == 0 && r.stdout.contains(&marker))
+            .unwrap_or(false);
+        let dt_ms = round_decimals(h_start.elapsed().as_secs_f64() * 1000.0, 2);
+        (
+            ok && dt_ms < 500.0,
+            dt_ms,
+            format!(
+                "No shared volume across 2 services; local atomic handoff on '{svc_a}' in {dt_ms:.2}ms"
+            ),
+        )
+    } else {
+        (false, 0.0, "No services in topology".to_string())
+    };
+    results.push(IntegrationTestResult {
+        name: "test_shared_volume_handoff".to_string(),
+        description: "Verify atomic file handoff latency across shared ext4 volume".to_string(),
+        status: pass_fail(it06),
+        duration_ms: elapsed_ms(t0),
+        details: handoff_detail,
+    });
+
+    // IT-07: Resource limits applied across all services
+    let t0 = Instant::now();
+    let mut limits_ok = 0usize;
+    let mut mismatches = Vec::new();
+    for (svc_name, svc_cfg) in &svc_entries {
+        let cname = svc_cfg.resolved_container_name(&mesh_name, svc_name);
+        let ok = match backend.inspect_container(&cname).await {
+            Ok(info) => {
+                let cpu_ok = match svc_cfg.cpus {
+                    Some(c) => info.nano_cpus == anylink_docker::cgroups::parse_cpus(c).ok(),
+                    None => true,
+                };
+                let mem_ok = match svc_cfg.memory.as_deref().filter(|s| !s.trim().is_empty()) {
+                    Some(m) => info.memory == anylink_docker::cgroups::parse_memory_bytes(m).ok(),
+                    None => true,
+                };
+                let pids_ok = match svc_cfg.pids_limit {
+                    Some(p) => info.pids_limit == Some(p),
+                    None => true,
+                };
+                if !(cpu_ok && mem_ok && pids_ok) {
+                    mismatches.push(format!("{svc_name}({cname})"));
+                }
+                cpu_ok && mem_ok && pids_ok
+            }
+            Err(_) => {
+                mismatches.push(format!("{svc_name}({cname}:missing)"));
+                false
+            }
+        };
+        if ok {
+            limits_ok += 1;
+        }
+    }
+    let it07 = !svc_entries.is_empty() && limits_ok == svc_entries.len();
+    results.push(IntegrationTestResult {
+        name: "test_resource_limits_applied".to_string(),
+        description: "Verify configured NanoCpus, Memory, and PidsLimit in HostConfig".to_string(),
+        status: pass_fail(it07),
+        duration_ms: elapsed_ms(t0),
+        details: if it07 {
+            format!(
+                "Verified configured cgroup limits across {limits_ok}/{} services",
+                svc_entries.len()
+            )
+        } else {
+            format!("Limit mismatches: {}", mismatches.join(", "))
+        },
+    });
+
+    // IT-08: Clean lifecycle teardown verified against exact topology container names
+    let t0 = Instant::now();
+    let expected_names: std::collections::HashSet<String> = svc_entries
+        .iter()
+        .map(|(n, c)| c.resolved_container_name(&mesh_name, n))
+        .collect();
+    let down_ok = orchestrator.down(mesh_file, false).await.is_ok();
+    let leftover = backend
+        .list_containers(true, None)
+        .await
+        .map(|list| {
+            list.into_iter()
+                .filter(|c| expected_names.contains(&c.name))
+                .count()
+                == 0
+        })
+        .unwrap_or(false);
+    results.push(IntegrationTestResult {
+        name: "test_clean_lifecycle_teardown".to_string(),
+        description: "Gracefully stop and destroy containers, networks, and volumes".to_string(),
+        status: pass_fail(down_ok && leftover),
+        duration_ms: elapsed_ms(t0),
+        details: "Zero dangling topology containers remaining after teardown".to_string(),
+    });
+
+    (results, handoff_ms)
+}
+
+fn find_shared_volume_pair(
+    svc_entries: &[(String, crate::schema::ServiceConfig)],
+) -> Option<(String, String, String, String, String)> {
+    let mut mounts_by_vol: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for (svc_name, svc_cfg) in svc_entries {
+        for spec in &svc_cfg.volumes {
+            let parts: Vec<&str> = spec.split(':').collect();
+            if parts.len() < 2 {
+                continue;
+            }
+            let vol = parts[0].trim();
+            let dst = parts[1].trim();
+            let is_ro = parts.get(2).is_some_and(|m| m.trim() == "ro");
+            if is_ro
+                || vol.is_empty()
+                || dst.is_empty()
+                || vol.starts_with('.')
+                || vol.starts_with('/')
+            {
+                continue;
+            }
+            mounts_by_vol
+                .entry(vol.to_string())
+                .or_default()
+                .push((svc_name.clone(), dst.to_string()));
+        }
+    }
+    let mut keys: Vec<String> = mounts_by_vol.keys().cloned().collect();
+    keys.sort();
+    for vol in keys {
+        if let Some(list) = mounts_by_vol.get(&vol)
+            && list.len() >= 2
+        {
+            return Some((
+                vol,
+                list[0].0.clone(),
+                list[0].1.clone(),
+                list[1].0.clone(),
+                list[1].1.clone(),
+            ));
+        }
+    }
+    None
 }
 
 async fn run_latency_benchmarks(
@@ -1193,6 +1542,110 @@ mod tests {
         assert_eq!(
             parsed["acceptance_criteria"]["resource_quota_enforcement"]["passed"],
             true
+        );
+    }
+
+    #[tokio::test]
+    async fn benchmark_runner_passes_on_custom_non_prototype_topology() {
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_file = dir.path().join("mesh.json");
+        let output_file = dir.path().join("BENCHMARK_REPORT.json");
+        std::fs::write(
+            &mesh_file,
+            serde_json::json!({
+                "name": "shop_custom",
+                "network": { "name": "shop_net", "driver": "bridge" },
+                "shared_volumes": [{ "name": "shared_bus", "driver": "local" }],
+                "services": {
+                    "db": {
+                        "image": "postgres:16-alpine",
+                        "cpus": 1.0,
+                        "memory": "512m",
+                        "pids_limit": 128,
+                        "volumes": ["shared_bus:/shared/contracts:rw"]
+                    },
+                    "api": {
+                        "image": "python:3.12-alpine",
+                        "cpus": 0.5,
+                        "memory": "256m",
+                        "pids_limit": 64,
+                        "volumes": ["shared_bus:/shared/contracts:rw"],
+                        "depends_on": { "db": { "condition": "service_started" } }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let fake = FakeDockerBackend::new();
+        fake.set_exec_handler(Arc::new(|req| {
+            let joined = req.cmd.join(" ");
+            let (exit_code, stdout) = if joined.contains("integ_test_vol")
+                || req.cmd.first().map(String::as_str) == Some("cat")
+                    && joined.contains("check.txt")
+            {
+                (0, "integ_test_vol\n".to_string())
+            } else if joined.contains("cat /shared/contracts/anylink_handoff_") {
+                let marker = joined
+                    .split("anylink_handoff_")
+                    .nth(1)
+                    .and_then(|s| s.split('.').next())
+                    .unwrap_or("0");
+                (0, format!("{{\"marker\":\"anylink_handoff_{marker}\"}}\n"))
+            } else if joined.contains("bytearray") {
+                (137, String::new())
+            } else if joined.contains("ALIVE") {
+                (0, "ALIVE\n".to_string())
+            } else if joined.contains("1_000_000") {
+                (0, "0.2000\n".to_string())
+            } else if joined.contains("rand_test.bin") {
+                (
+                    0,
+                    if req.target.contains("host") {
+                        "0.15,0.15\n"
+                    } else {
+                        "0.01,0.01\n"
+                    }
+                    .to_string(),
+                )
+            } else if joined.contains("f_{i}.dat") {
+                (
+                    0,
+                    if req.target.contains("host") {
+                        "2.0,2.0\n"
+                    } else {
+                        "0.1,0.1\n"
+                    }
+                    .to_string(),
+                )
+            } else {
+                (0, "ok\n".to_string())
+            };
+            Ok(ExecOutput {
+                exit_code,
+                stdout,
+                stderr: String::new(),
+            })
+        }));
+
+        let report = run_benchmark(
+            Arc::new(fake),
+            &mesh_file,
+            &output_file,
+            BenchmarkOptions { quick: true },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(report.status, "PASSED");
+        assert_eq!(report.summary.passed_criteria, 5);
+        assert_eq!(report.summary.passed_tests, 8);
+        assert!(
+            report
+                .integration_test_suite
+                .iter()
+                .any(|t| t.name == "test_shared_volume_handoff" && t.status == "PASS")
         );
     }
 }

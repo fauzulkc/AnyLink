@@ -107,8 +107,15 @@ pub fn list_wsl_distros() -> Vec<WslDistroInfo> {
 }
 
 /// Builds the tuned WSL SSHFS mount flags. When `compat_fuse3` is `true`, strips
-/// deprecated `big_writes` for Ubuntu 22.04+ / FUSE 3 compatibility.
-pub fn wsl_sshfs_flags(key_path: &str, port: u16, compat_fuse3: bool) -> String {
+/// deprecated `big_writes` for Ubuntu 22.04+ / FUSE 3 compatibility. When `allow_other`
+/// is `false`, omits `allow_other` so mounts succeed even when `/etc/fuse.conf` does
+/// not enable `user_allow_other`.
+pub fn wsl_sshfs_flags_with_options(
+    key_path: &str,
+    port: u16,
+    compat_fuse3: bool,
+    allow_other: bool,
+) -> String {
     let mut parts = vec![
         format!("IdentityFile={key_path}"),
         format!("port={port}"),
@@ -118,13 +125,17 @@ pub fn wsl_sshfs_flags(key_path: &str, port: u16, compat_fuse3: bool) -> String 
         "ServerAliveInterval=10".to_string(),
         "ServerAliveCountMax=3".to_string(),
         "idmap=user".to_string(),
-        "allow_other".to_string(),
+    ];
+    if allow_other {
+        parts.push("allow_other".to_string());
+    }
+    parts.extend([
         "BatchMode=yes".to_string(),
         "kernel_cache".to_string(),
         "auto_cache".to_string(),
         "entry_timeout=60".to_string(),
         "attr_timeout=60".to_string(),
-    ];
+    ]);
     if !compat_fuse3 {
         parts.push("big_writes".to_string());
     }
@@ -132,6 +143,12 @@ pub fn wsl_sshfs_flags(key_path: &str, port: u16, compat_fuse3: bool) -> String 
     parts.push("max_write=131072".to_string());
     parts.push("compression=no".to_string());
     parts.join(",")
+}
+
+/// Builds the tuned WSL SSHFS mount flags (with `allow_other` enabled). When
+/// `compat_fuse3` is `true`, strips deprecated `big_writes` for Ubuntu 22.04+ / FUSE 3.
+pub fn wsl_sshfs_flags(key_path: &str, port: u16, compat_fuse3: bool) -> String {
+    wsl_sshfs_flags_with_options(key_path, port, compat_fuse3, true)
 }
 
 /// Normalizes a WSL mount path into a Windows `\\wsl.localhost\<distro>\...` UNC path.
@@ -277,9 +294,15 @@ mod tests {
     fn wsl_sshfs_flags_toggle_big_writes_for_fuse3() {
         let f2 = wsl_sshfs_flags("$HOME/.ssh/devlinker_ed25519", 2222, false);
         let f3 = wsl_sshfs_flags("$HOME/.ssh/devlinker_ed25519", 2222, true);
+        let no_allow =
+            wsl_sshfs_flags_with_options("$HOME/.ssh/devlinker_ed25519", 2222, true, false);
         assert!(f2.contains("big_writes"));
         assert!(!f3.contains("big_writes"));
         assert!(f3.contains("port=2222"));
+        assert!(f3.contains("allow_other"));
+        assert!(!no_allow.contains("allow_other"));
+        assert!(!no_allow.contains("big_writes"));
+        assert!(no_allow.contains("idmap=user"));
     }
 
     #[test]

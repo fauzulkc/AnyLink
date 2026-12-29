@@ -143,17 +143,31 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
 
-/// Generates the WSL SSHFS mount command script with FUSE 3 compatibility fallback.
+/// Generates the WSL SSHFS mount command script with FUSE 3 compatibility fallback
+/// and automatic `allow_other` omission when `/etc/fuse.conf` lacks `user_allow_other`.
 pub fn wsl_sshfs_mount_script(port: u16, mount_path: &str, key_name: &str) -> String {
     let key = format!("$HOME/.ssh/{key_name}");
-    let opts = crate::platform::windows::wsl_sshfs_flags(&key, port, false);
-    let opts_compat = crate::platform::windows::wsl_sshfs_flags(&key, port, true);
+    let opts_allow =
+        crate::platform::windows::wsl_sshfs_flags_with_options(&key, port, false, true);
+    let opts_allow_compat =
+        crate::platform::windows::wsl_sshfs_flags_with_options(&key, port, true, true);
+    let opts_user =
+        crate::platform::windows::wsl_sshfs_flags_with_options(&key, port, false, false);
+    let opts_user_compat =
+        crate::platform::windows::wsl_sshfs_flags_with_options(&key, port, true, false);
     let q_mount = shell_quote(mount_path);
     format!(
         "M={q_mount}; mkdir -p \"$M\"; \
          (fusermount3 -uz \"$M\" || fusermount -uz \"$M\") >/dev/null 2>&1; \
-         sshfs -o {opts} root@127.0.0.1:/ \"$M\" 2>/dev/null || \
-         sshfs -o {opts_compat} root@127.0.0.1:/ \"$M\""
+         if grep -qE '^[[:space:]]*user_allow_other' /etc/fuse.conf 2>/dev/null; then \
+           sshfs -o {opts_allow} root@127.0.0.1:/ \"$M\" 2>/dev/null || \
+           sshfs -o {opts_allow_compat} root@127.0.0.1:/ \"$M\" 2>/dev/null || \
+           sshfs -o {opts_user} root@127.0.0.1:/ \"$M\" 2>/dev/null || \
+           sshfs -o {opts_user_compat} root@127.0.0.1:/ \"$M\"; \
+         else \
+           sshfs -o {opts_user} root@127.0.0.1:/ \"$M\" 2>/dev/null || \
+           sshfs -o {opts_user_compat} root@127.0.0.1:/ \"$M\"; \
+         fi"
     )
 }
 
@@ -187,11 +201,17 @@ mod tests {
     }
 
     #[test]
-    fn wsl_sshfs_script_quotes_mount_path_and_has_fuse3_fallback() {
+    fn wsl_sshfs_script_quotes_mount_path_and_has_fuse3_and_allow_other_fallback() {
         let script =
             wsl_sshfs_mount_script(2225, "/home/dev/.devlinker-mounts/my app", SSH_KEY_NAME);
         assert!(script.contains("'/home/dev/.devlinker-mounts/my app'"));
         assert!(script.contains("big_writes"));
         assert!(script.contains("port=2225"));
+        assert!(script.contains("user_allow_other"));
+        assert!(script.contains("/etc/fuse.conf"));
+        assert!(script.contains("else "));
+        let else_branch = script.split("else ").nth(1).unwrap();
+        assert!(!else_branch.contains("allow_other"));
+        assert!(else_branch.contains("idmap=user"));
     }
 }

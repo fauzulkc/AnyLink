@@ -297,6 +297,10 @@ fn compose_full_stack_to_mesh_and_lossless_roundtrip() {
     // Postgres assertions
     let pg = &mesh.services["postgres"];
     assert_eq!(pg.container_name.as_deref(), Some("stack-postgres"));
+    assert!(
+        pg.command.is_empty(),
+        "omitted Compose command must stay empty so image CMD runs"
+    );
     assert_eq!(pg.cpus, 1.5);
     assert_eq!(pg.memory, "1024m");
     assert_eq!(pg.pids_limit, 128);

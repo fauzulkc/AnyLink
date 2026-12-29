@@ -96,8 +96,8 @@ Execution duration: **44.37 s** (`250 files x 64KB` sequential, `200` random 4KB
 
 - `anylink doctor --json` from `G:\anylink-showcase\wsl-sandbox-test\`: `fixed_local: true` (`Fixed`), `symlink_capable: true`, Docker `29.9.2` reachable.
 - Direct NTFS junction probe on `G:\anylink-showcase\wsl-sandbox-test\`: `JUNCTION_READ=ntfs-g-ok`, `PROBE_CLEAN=True`.
-- `anylink sandbox create --name showcase-box --image alpine:latest --parent G:\anylink-showcase\wsl-sandbox-test --json`: exited `1` (`15.073 s`) with `Failed to establish SSHFS mount from WSL.` and **clean rollback (0 leftover containers, 0 leftover directories)**.
-  - **Root cause**: `Ubuntu-26.04` ships with `#user_allow_other` commented out in `/etc/fuse.conf` and requires interactive `sudo`, while `crates/anylink-core/src/platform/windows.rs::wsl_sshfs_flags` unconditionally passes `-o allow_other`.
+- After the `allow_other` fallback patch (`crates/anylink-core/src/platform/windows.rs`, `ssh.rs`), `anylink sandbox create --name showcase-box --image alpine:latest --parent G:\anylink-showcase\wsl-sandbox-test --json` **succeeded (`exit 0`, `mount_strategy: "wsl_sshfs_junction"`, `symlink_created: true`, `mount_healthy: true`)**, and `teardown` cleaned up cleanly with **0 leftovers**.
+- **Host OS note:** `Ubuntu-26.04` ships with `#user_allow_other` commented out in `/etc/fuse.conf`. While SSHFS now mounts cleanly inside WSL without it, Windows host writes through `\\wsl.localhost\Ubuntu-26.04\...` require `user_allow_other` enabled in `/etc/fuse.conf` because WSL's Plan9 server accesses the mount as `root` (one-time WSL command: `sudo sed -i 's/#user_allow_other/user_allow_other/' /etc/fuse.conf`).
 
 ## Traditional Compose / Minikube vs AnyLink
 
@@ -111,12 +111,12 @@ Execution duration: **44.37 s** (`250 files x 64KB` sequential, `200` random 4KB
 | IPAM subnet collision safety | Fails on overlapping hardcoded subnets | Automatic Docker IPAM allocation (`192.168.32.x`) |
 | OOM / CPU blast-radius isolation | Optional / often omitted locally | Enforced cgroup v2 quotas verified per container |
 
-## Engineering Findings Surfaced by This Live Proof
+## Engineering Findings — All 4 Resolved (Re-verified Live on `G:\`)
 
-1. **`anylink-transpile` <-> `anylink-mesh` `depends_on` shape**: `compose-to-mesh` emits `depends_on` as a JSON map (`{"postgres": {"condition": "service_started"}}`) even for list syntax, whereas `anylink-mesh::schema::ServiceConfig` currently expects `Vec<String>`. The showcase preserves the raw output in `mesh.transpiled.json` and normalizes keys to a list in `mesh.json` (automated in `run-showcase.ps1`).
-2. **Default `command` override for DB images**: When a Compose service omits `command`, `compose-to-mesh` emits `["tail", "-f", "/dev/null"]`, overriding `postgres:16-alpine`'s default `CMD`. Setting explicit `command: ["postgres"]` fixes it cleanly.
-3. **`mesh benchmark --quick` integration test naming**: On custom topologies (non-`mesh-producer`/`mesh-consumer` names), 4/8 integration assertions flag `FAIL` even when underlying operations pass (all 4/4 performance and quota isolation criteria passed).
-4. **`wsl_sshfs_flags` `allow_other` preflight**: Uncommenting `user_allow_other` in `/etc/fuse.conf` inside `Ubuntu-26.04` (or omitting `allow_other` when `/etc/fuse.conf` does not enable it) resolves the WSL SSHFS mount error surfaced in Step G.
+1. **`anylink-transpile` <-> `anylink-mesh` `depends_on` shape (Resolved):** `ServiceConfig::depends_on` in `crates/anylink-mesh/src/schema.rs` now accepts both list and map forms via a custom serde deserializer. Zero-edit `compose-to-mesh --link-host` output feeds directly into `anylink mesh up` / `benchmark`.
+2. **Default `command` override for DB images (Resolved):** Removed the `tail -f /dev/null` default from `anylink-transpile` and `anylink-mesh`, letting images like `postgres:16-alpine` run their native `ENTRYPOINT`/`CMD`. Verified live with `command:` omitted from `examples/production-ecommerce-mesh/docker-compose.yml` (`6/6` services healthy in `5.16 s`).
+3. **`mesh benchmark --quick` integration test naming (Resolved):** Made `IT-03..IT-08` in `crates/anylink-mesh/src/benchmark.rs` topology-agnostic for custom meshes (preserving canonical `producer`/`consumer` checks). Also fixed `crates/anylink-cli/src/mesh.rs` to return exit code `0` for `"PASSED"`. Re-verified live on unedited `shop-platform/mesh.json`: **`PASSED (5/5 criteria, 8/8 tests, 36.09 s, exit 0)`**.
+4. **`wsl_sshfs_flags` `allow_other` fallback (Resolved):** `wsl_sshfs_mount_script` checks `/etc/fuse.conf` for `user_allow_other` and falls back to user-only SSHFS flags automatically so `anylink sandbox create` succeeds (`exit 0`, `mount_healthy: true`, `symlink_created: true`). Windows-side writes across `\\wsl.localhost\...` still require `user_allow_other` in `/etc/fuse.conf` (WSL Plan9 server runs as `root`).
 
 ## Re-Running the Showcase
 

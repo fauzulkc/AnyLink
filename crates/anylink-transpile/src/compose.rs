@@ -443,11 +443,7 @@ pub fn compose_file_to_mesh(
                 .into_iter()
                 .map(|a| interpolate_with_mode(&a, &dotenv_vars, UnresolvedMode::Preserve))
                 .collect::<Result<Vec<_>>>()?,
-            None => vec![
-                "tail".to_string(),
-                "-f".to_string(),
-                "/dev/null".to_string(),
-            ],
+            None => Vec::new(),
         };
 
         // image
