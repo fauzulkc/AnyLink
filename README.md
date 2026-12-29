@@ -7,7 +7,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(6--crate%20workspace)-orange.svg)](Cargo.toml)
 [![I/O Speedup](https://img.shields.io/badge/I%2FO%20Speedup-77x--254x-emerald.svg)](PERFORMANCE_BENCHMARK_REPORT.md)
 [![Python](https://img.shields.io/badge/Python-3.8%2B%20(compat)-blue.svg)](pyproject.toml)
-[![CI Status](https://img.shields.io/badge/CI-10--job%20Cross--Platform%20Matrix-brightgreen.svg)](.github/workflows/cross_platform_ci.yml)
+[![CI Status](https://img.shields.io/badge/CI-9--job%20Cross--Platform%20Matrix-brightgreen.svg)](.github/workflows/cross_platform_ci.yml)
 
 AnyLink solves the classic cross-OS filesystem bottleneck for developers and AI agent harnesses (Antigravity, Cursor, Claude Code, VS Code, OpenHands). It makes isolated Linux container workspaces and ext4 volumes feel like native local folders on your host operating system, delivering **77x to 254x faster disk I/O** with zero host pollution.
 
@@ -203,9 +203,9 @@ anylink daemon stop
 
 ## 🧪 Testing & Continuous Integration
 
-AnyLink is verified across platforms via [`.github/workflows/cross_platform_ci.yml`](.github/workflows/cross_platform_ci.yml) (10-job matrix):
+AnyLink is verified across platforms via [`.github/workflows/cross_platform_ci.yml`](.github/workflows/cross_platform_ci.yml) (9-job matrix):
 * **`Rust CI`** (`ubuntu-latest`, `macos-latest`, `windows-latest`): `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace`.
-* **`Unit & Packaging`** (`ubuntu-latest`, `macos-latest`, `windows-latest` × Python 3.11 & 3.12): platform drivers, manifest transpiler, cross-platform sandbox lifecycle simulation, CLI smoke checks, and Python wheel build.
+* **`Unit & Packaging`** (`ubuntu-latest` & `windows-latest` × Python 3.11 & 3.12, `macos-latest` × Python 3.12): platform drivers, manifest transpiler, cross-platform sandbox lifecycle simulation, CLI smoke checks, and Python wheel build.
 * **`Live Linux Docker E2E & Benchmark`** (`ubuntu-latest`): builds release `anylink`, runs live Rust CLI & Docker mesh E2E, live Python sandbox/mesh E2E, and uploads `benchmark-report-ubuntu-latest-py3.12`.
 
 Run locally:
