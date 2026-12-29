@@ -9,20 +9,19 @@ use crate::cgroups::{loopback_ssh_port_mapping, parse_port_binding, resolve_cgro
 use crate::error::{DockerError, Result};
 use crate::events::{ContainerEventFilter, EventStream, parse_bollard_event};
 use bollard::Docker;
-use bollard::container::{
-    Config, CreateContainerOptions, ListContainersOptions, LogOutput,
-    LogsOptions as BollardLogsOptions, NetworkingConfig, RemoveContainerOptions,
-    StopContainerOptions, UploadToContainerOptions,
-};
-use bollard::exec::{CreateExecOptions, StartExecResults};
-use bollard::image::CreateImageOptions;
+use bollard::body_full;
+use bollard::container::LogOutput;
+use bollard::exec::StartExecResults;
 use bollard::models::{
-    ContainerInspectResponse, EndpointSettings, HostConfig, Ipam, IpamConfig, PortBinding,
-    RestartPolicy, RestartPolicyNameEnum,
+    ContainerCreateBody, ContainerInspectResponse, EndpointSettings, ExecConfig, HostConfig, Ipam,
+    IpamConfig, NetworkCreateRequest, NetworkingConfig, PortBinding, RestartPolicy,
+    RestartPolicyNameEnum, VolumeCreateRequest,
 };
-use bollard::network::CreateNetworkOptions;
-use bollard::system::EventsOptions;
-use bollard::volume::CreateVolumeOptions;
+use bollard::query_parameters::{
+    CreateContainerOptions, CreateImageOptions, EventsOptions, InspectImageOptions,
+    ListContainersOptions, LogsOptions as BollardLogsOptions, RemoveContainerOptions,
+    RemoveVolumeOptions, StopContainerOptions, UploadToContainerOptions,
+};
 use futures_util::StreamExt;
 use std::collections::HashMap;
 
@@ -169,7 +168,7 @@ impl DockerBackend for BollardClient {
         Box::pin(async move {
             let resolved = resolve_cgroups(&spec.cgroups)?;
 
-            let mut exposed_ports: HashMap<String, HashMap<(), ()>> = HashMap::new();
+            let mut exposed_ports: Vec<String> = Vec::new();
             let mut port_bindings: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
 
             let mut mappings = Vec::with_capacity(spec.ports.len() + 1);
@@ -182,7 +181,9 @@ impl DockerBackend for BollardClient {
 
             for pm in mappings {
                 let key = pm.container_key();
-                exposed_ports.insert(key.clone(), HashMap::new());
+                if !exposed_ports.contains(&key) {
+                    exposed_ports.push(key.clone());
+                }
                 if let Some(hp) = pm.host_port {
                     port_bindings
                         .entry(key)
@@ -234,11 +235,11 @@ impl DockerBackend for BollardClient {
                     },
                 );
                 NetworkingConfig {
-                    endpoints_config: endpoints,
+                    endpoints_config: Some(endpoints),
                 }
             });
 
-            let config = Config {
+            let config = ContainerCreateBody {
                 image: Some(spec.image),
                 cmd: if spec.command.is_empty() {
                     None
@@ -268,8 +269,8 @@ impl DockerBackend for BollardClient {
             };
 
             let opts = CreateContainerOptions {
-                name: spec.name.as_str(),
-                platform: None,
+                name: Some(spec.name),
+                platform: String::new(),
             };
 
             let resp = self.docker.create_container(Some(opts), config).await?;
@@ -279,9 +280,7 @@ impl DockerBackend for BollardClient {
 
     fn start_container<'a>(&'a self, id_or_name: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            self.docker
-                .start_container::<String>(id_or_name, None)
-                .await?;
+            self.docker.start_container(id_or_name, None).await?;
             Ok(())
         })
     }
@@ -293,7 +292,13 @@ impl DockerBackend for BollardClient {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.docker
-                .stop_container(id_or_name, Some(StopContainerOptions { t: timeout_secs }))
+                .stop_container(
+                    id_or_name,
+                    Some(StopContainerOptions {
+                        t: i32::try_from(timeout_secs).ok(),
+                        ..Default::default()
+                    }),
+                )
                 .await?;
             Ok(())
         })
@@ -343,7 +348,11 @@ impl DockerBackend for BollardClient {
                 .docker
                 .list_containers(Some(ListContainersOptions {
                     all,
-                    filters,
+                    filters: if filters.is_empty() {
+                        None
+                    } else {
+                        Some(filters)
+                    },
                     ..Default::default()
                 }))
                 .await?;
@@ -371,7 +380,7 @@ impl DockerBackend for BollardClient {
                 .docker
                 .create_exec(
                     &req.target,
-                    CreateExecOptions {
+                    ExecConfig {
                         attach_stdout: Some(!req.detached),
                         attach_stderr: Some(!req.detached),
                         cmd: Some(req.cmd),
@@ -442,10 +451,10 @@ impl DockerBackend for BollardClient {
                 .upload_to_container(
                     id_or_name,
                     Some(UploadToContainerOptions {
-                        path: dest_path,
+                        path: dest_path.to_string(),
                         ..Default::default()
                     }),
-                    tar_bytes.into(),
+                    body_full(tar_bytes.into()),
                 )
                 .await?;
             Ok(())
@@ -460,7 +469,7 @@ impl DockerBackend for BollardClient {
                 .unwrap_or_else(|| "all".to_string());
             let mut stream = self.docker.logs(
                 id_or_name,
-                Some(BollardLogsOptions::<String> {
+                Some(BollardLogsOptions {
                     stdout: opts.stdout,
                     stderr: opts.stderr,
                     tail,
@@ -490,7 +499,7 @@ impl DockerBackend for BollardClient {
             }
 
             let raw_stream = self.docker.events(Some(EventsOptions {
-                filters,
+                filters: Some(filters),
                 ..Default::default()
             }));
 
@@ -523,9 +532,9 @@ impl DockerBackend for BollardClient {
         Box::pin(async move {
             let vol = self
                 .docker
-                .create_volume(CreateVolumeOptions {
-                    name,
-                    driver,
+                .create_volume(VolumeCreateRequest {
+                    name: Some(name.to_string()),
+                    driver: Some(driver.to_string()),
                     ..Default::default()
                 })
                 .await?;
@@ -550,7 +559,9 @@ impl DockerBackend for BollardClient {
 
     fn volume_rm<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            self.docker.remove_volume(name, None).await?;
+            self.docker
+                .remove_volume(name, None::<RemoveVolumeOptions>)
+                .await?;
             Ok(())
         })
     }
@@ -568,16 +579,15 @@ impl DockerBackend for BollardClient {
 
             let resp = self
                 .docker
-                .create_network(CreateNetworkOptions {
-                    name: spec.name.as_str(),
-                    check_duplicate: true,
-                    driver: spec.driver.as_str(),
-                    ipam: ipam.unwrap_or_default(),
-                    labels: spec
-                        .labels
-                        .iter()
-                        .map(|(k, v)| (k.as_str(), v.as_str()))
-                        .collect(),
+                .create_network(NetworkCreateRequest {
+                    name: spec.name.clone(),
+                    driver: Some(spec.driver.clone()),
+                    ipam,
+                    labels: if spec.labels.is_empty() {
+                        None
+                    } else {
+                        Some(spec.labels)
+                    },
                     ..Default::default()
                 })
                 .await?;
@@ -593,7 +603,7 @@ impl DockerBackend for BollardClient {
 
     fn network_inspect<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<NetworkInfo>> {
         Box::pin(async move {
-            let resp = self.docker.inspect_network::<String>(name, None).await?;
+            let resp = self.docker.inspect_network(name, None).await?;
             let subnets = resp
                 .ipam
                 .and_then(|i| i.config)
@@ -621,7 +631,7 @@ impl DockerBackend for BollardClient {
         Box::pin(async move {
             let mut stream = self.docker.create_image(
                 Some(CreateImageOptions {
-                    from_image: image,
+                    from_image: Some(image.to_string()),
                     ..Default::default()
                 }),
                 None,
@@ -636,7 +646,11 @@ impl DockerBackend for BollardClient {
 
     fn image_exists<'a>(&'a self, image: &'a str) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move {
-            match self.docker.inspect_image(image).await {
+            match self
+                .docker
+                .inspect_image(image, None::<InspectImageOptions>)
+                .await
+            {
                 Ok(_) => Ok(true),
                 Err(bollard::errors::Error::DockerResponseServerError {
                     status_code: 404, ..

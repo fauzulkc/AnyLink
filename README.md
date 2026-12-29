@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%2011%20%7C%20Linux-blue.svg)]()
-[![Rust](https://img.shields.io/badge/Rust-1.88%2B%20(6--crate%20workspace)-orange.svg)](Cargo.toml)
+[![Rust](https://img.shields.io/badge/Rust-1.91%2B%20(6--crate%20workspace)-orange.svg)](Cargo.toml)
 [![I/O Speedup](https://img.shields.io/badge/I%2FO%20Speedup-77x--254x-emerald.svg)](PERFORMANCE_BENCHMARK_REPORT.md)
 [![Python](https://img.shields.io/badge/Python-3.8%2B%20(compat)-blue.svg)](pyproject.toml)
 [![CI Status](https://img.shields.io/badge/CI-9--job%20Cross--Platform%20Matrix-brightgreen.svg)](.github/workflows/cross_platform_ci.yml)
@@ -103,7 +103,7 @@ Download the latest release archive and `SHA256SUMS.txt` from [GitHub Releases](
 * `anylink-v2.0.0-x86_64-pc-windows-msvc.zip` (Windows x86_64)
 
 ### Option 2: Build Rust CLI from Source
-Requires Rust `1.88+`:
+Requires Rust `1.91+`:
 ```bash
 cargo build --release -p anylink-cli
 # Output: target/release/anylink (or anylink.exe on Windows)
