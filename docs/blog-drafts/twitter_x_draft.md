@@ -1,67 +1,64 @@
 # Twitter/X Thread Draft
 
-**1/8** Developing on Windows + WSL2 but sick of the 10x filesystem translation lag? 
+**1/8** Stop letting Docker bind mounts & `/mnt/c/` drag your builds and AI coding agents down by 10x–250x.
 
-When the newest IDEs (like Google's Antigravity 2.0) updated, they broke the traditional WSL Remote plugin workflow, leaving devs stranded between slow host storage and locked-up Linux files.
-
-I built an open-source solution: **AnyLink** 🚀👇
+We just shipped **AnyLink v2.0.0** — rebuilt as a native **6-crate Rust CLI & event-driven Docker supervisor daemon** with zero-dependency installers and a Tauri 2 desktop GUI. 🦀🚀
 
 https://github.com/fauzulkc/AnyLink
 
 ---
 
-**2/8** The Dilemma:
-❌ Code on `/mnt/c/`? Your `npm install`, Docker containers, and Git commands run at a crawl.
-❌ Code in WSL? Host-side Windows apps, local command runners, and newer AI engines can't easily parse network UNC paths (`\\wsl.localhost\Ubuntu\...`).
+**2/8** The Problem:
+❌ Host bind-mounts (`-v D:\app:/workspace`, VirtioFS, `/mnt/c/`): every `npm install`, `cargo build`, and `git status` stalls in cross-OS virtualization.
+❌ Pure WSL 2 / container storage: fast builds, but host IDEs & local MCP/agent tools trip over UNC paths.
 
 ---
 
-**3/8** The Fix:
-AnyLink bridges the gap using zero-latency Windows Directory Symbolic Links. 
-
-Your code stays physically on WSL's fast `ext4` partition, but Windows sees a native local directory (e.g., `D:\projects\my-app`).
-
-Blazing fast Linux builds + Native Windows access! ⚡
-
----
-
-**4/8** Why this matters for AI Agents (Claude Desktop, Antigravity 2.0, MCP Servers):
-
-New local coding bots need to inspect, edit, and watch files natively. Network paths often break their terminal setups or file watchers. 
-
-Point them to AnyLink, and they work instantly. 🤖💻
-
-*(📸 Attach Image 1: WSL-Linker Folder in Claude Desktop)*
+**3/8** The AnyLink Reverse Sandbox:
+Keep project files on native Linux **ext4** inside an isolated container or WSL 2 volume, and project them outward to your host OS:
+• Windows: `wsl_sshfs_junction` (NTFS junction)
+• macOS: `orbstack` → `sshfs` → `darwin_managed_bind` (opt-in `nfs`)
+• Linux: `linux_sshfs` → `linux_managed_volume` (opt-in `linux_direct`)
 
 ---
 
-**5/8** Bonus WSL Fix:
-Restructured binaries in 2.0 left `antigravity .` broken in WSL. 
-
-We included an intelligent context-aware Bash wrapper to restore it. 
-
-- Ultra-fast native Linux IPC inside integrated shells.
-- Auto-delegates to Windows AppData launcher in external shells. ⚡
+**4/8** Verified empirical benchmarks (all JSON reports in repo):
+• 1,500 file ops: **`26.014s` → `0.266s` (97.8x)** container ext4 / **`0.115s` (225.7x)** native WSL 2
+• Live mesh seq write: **`673.49 MB/s`** vs **`7.55 MB/s` (89.2x)**
+• Random 4KB: **`40,000 IOPS`** vs **`1,333 IOPS` (30.0x)**
+• 6-turn AI agent build (`agy`): **`659.57s` → `71.60s` (9.2x)** faster
 
 ---
 
-**6/8** AnyLink's Features:
-- 🎨 Beautiful Fluent Dark Theme GUI
-- 🛡️ Safe Unlinker (protects files from recursive deletion bugs in Windows Explorer)
-- ⚙️ Proxy Runner (`anylink run <command>`) to trigger WSL execution from Windows
-- 📦 Standalone 0-dependency EXE release
-
-*(📸 Attach Image 2: WSL Linked Desktop Application GUI)*
+**5/8** New in v2.0.0 / v2.1.0:
+🦀 **6-crate Rust workspace** (`anylink-core`, `docker`, `mesh`, `transpile`, `daemon`, `cli`) talking directly to Docker Engine API via `bollard`
+🛡️ **Event-driven daemon**: listens to `die`/`oom`/`stop`/`start` events with backoff, circuit breaker & laptop-sleep grace
+🔒 **Owner-only IPC**: Windows Named Pipe DACL / Unix `0600` socket + SQLite WAL idempotency
 
 ---
 
-**7/8** Now live in the experimental suite: **Reverse Docker Sandboxes**! 🐳
+**6/8** Bi-directional **Compose & Kubernetes transpiler**:
+Convert `docker-compose.yml` or multi-doc K8s YAML ↔ `mesh.json` while preserving `.env`/`env_file`, `depends_on`, `build:`, `ConfigMap`/`Secret`, and `working_dir` — and automatically replacing slow bind mounts with ext4 named volumes:
 
-Keep your files entirely inside isolated Docker containers (zero host bind-mounts), reverse-mount them to WSL via SSHFS, and view them on Windows as native symlinks. Includes a self-healing background daemon that recovers mounts across restarts!
+`anylink transpile compose-to-mesh -i docker-compose.yml -o mesh.json --link-host`
 
 ---
 
-**8/8** AnyLink is 100% open-source (MIT License). Clone it, modify the styles, build it for your team, or distribute it freely.
+**7/8** Plus a lightweight **Tauri 2 desktop companion GUI** (`app/`):
+• Daemon control bar (Start / Stop / Refresh + IPC endpoint)
+• Supervised service state badges, heal counts, Wake & Drain buttons
+• Sandboxes & Links viewer with safe non-recursive unlink
+• Native `doctor` health diagnostics
 
-Check out the code and grab the standalone executable here:
-👉 https://github.com/fauzulkc/AnyLink\n
+---
+
+**8/8** Zero-dependency SHA-256 verified installers:
+
+Linux / macOS:
+`curl -fsSL https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.sh | sh`
+
+Windows (PowerShell):
+`irm https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.ps1 | iex`
+
+Homebrew & Scoop manifests included. MIT open-source:
+👉 https://github.com/fauzulkc/AnyLink

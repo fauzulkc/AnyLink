@@ -1,0 +1,341 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-config
+  labels:
+    app.kubernetes.io/part-of: shop-platform
+data:
+  POSTGRES_DB: shop
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_QUEUE_KEY: orders:queue
+  REDIS_EVENTS_CHANNEL: orders:events
+  CONTRACTS_DIR: /shared/contracts
+  RECEIPTS_DIR: /shared/contracts/receipts
+  API_GATEWAY_URL: http://api-gateway:8080
+  ANALYTICS_URL: http://analytics-service:8081
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: shop-secrets
+  labels:
+    app.kubernetes.io/part-of: shop-platform
+type: Opaque
+stringData:
+  POSTGRES_USER: shop
+  POSTGRES_PASSWORD: shop_secret_2026
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  labels:
+    app: postgres
+    app.kubernetes.io/part-of: shop-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          envFrom:
+            - configMapRef:
+                name: shop-config
+            - secretRef:
+                name: shop-secrets
+          resources:
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+          volumeMounts:
+            - name: shop-pgdata
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: shop-pgdata
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  labels:
+    app: redis
+    app.kubernetes.io/part-of: shop-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+          ports:
+            - containerPort: 6379
+          resources:
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          volumeMounts:
+            - name: shop-redis
+              mountPath: /data
+      volumes:
+        - name: shop-redis
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+spec:
+  selector:
+    app: redis
+  ports:
+    - port: 6379
+      targetPort: 6379
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  labels:
+    app: api-gateway
+    app.kubernetes.io/part-of: shop-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api-gateway
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+    spec:
+      containers:
+        - name: api-gateway
+          image: python:3.12-alpine
+          workingDir: /app
+          command: ["sh", "-c", "which psql >/dev/null 2>&1 || apk add --no-cache postgresql-client >/dev/null 2>&1; exec python3 -u /app/server.py"]
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: shop-config
+          env:
+            - name: SERVICE_NAME
+              value: api-gateway
+            - name: LISTEN_PORT
+              value: "8080"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: shop-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: shop-secrets
+                  key: POSTGRES_PASSWORD
+          resources:
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          volumeMounts:
+            - name: shop-contracts
+              mountPath: /shared/contracts
+      volumes:
+        - name: shop-contracts
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+spec:
+  selector:
+    app: api-gateway
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-worker
+  labels:
+    app: order-worker
+    app.kubernetes.io/part-of: shop-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: order-worker
+  template:
+    metadata:
+      labels:
+        app: order-worker
+    spec:
+      containers:
+        - name: order-worker
+          image: python:3.12-alpine
+          workingDir: /app
+          command: ["sh", "-c", "which psql >/dev/null 2>&1 || apk add --no-cache postgresql-client >/dev/null 2>&1; exec python3 -u /app/worker.py"]
+          envFrom:
+            - configMapRef:
+                name: shop-config
+            - secretRef:
+                name: shop-secrets
+          env:
+            - name: SERVICE_NAME
+              value: order-worker
+            - name: WORKER_ID
+              value: worker-01
+          resources:
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          volumeMounts:
+            - name: shop-contracts
+              mountPath: /shared/contracts
+      volumes:
+        - name: shop-contracts
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analytics-service
+  labels:
+    app: analytics-service
+    app.kubernetes.io/part-of: shop-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: analytics-service
+  template:
+    metadata:
+      labels:
+        app: analytics-service
+    spec:
+      containers:
+        - name: analytics-service
+          image: python:3.12-alpine
+          workingDir: /app
+          command: ["sh", "-c", "which psql >/dev/null 2>&1 || apk add --no-cache postgresql-client >/dev/null 2>&1; exec python3 -u /app/analytics.py"]
+          ports:
+            - containerPort: 8081
+          envFrom:
+            - configMapRef:
+                name: shop-config
+            - secretRef:
+                name: shop-secrets
+          env:
+            - name: SERVICE_NAME
+              value: analytics-service
+            - name: LISTEN_PORT
+              value: "8081"
+          resources:
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          volumeMounts:
+            - name: shop-contracts
+              mountPath: /shared/contracts
+      volumes:
+        - name: shop-contracts
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: analytics-service
+spec:
+  selector:
+    app: analytics-service
+  ports:
+    - port: 8081
+      targetPort: 8081
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend-web
+  labels:
+    app: frontend-web
+    app.kubernetes.io/part-of: shop-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend-web
+  template:
+    metadata:
+      labels:
+        app: frontend-web
+    spec:
+      containers:
+        - name: frontend-web
+          image: python:3.12-alpine
+          workingDir: /app
+          command: ["python3", "-u", "/app/app.py"]
+          ports:
+            - containerPort: 8082
+          env:
+            - name: SERVICE_NAME
+              value: frontend-web
+            - name: LISTEN_PORT
+              value: "8082"
+            - name: API_GATEWAY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: shop-config
+                  key: API_GATEWAY_URL
+            - name: ANALYTICS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: shop-config
+                  key: ANALYTICS_URL
+          resources:
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-web
+spec:
+  selector:
+    app: frontend-web
+  ports:
+    - port: 8082
+      targetPort: 8082

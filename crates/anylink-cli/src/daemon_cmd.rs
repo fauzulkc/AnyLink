@@ -21,6 +21,92 @@ fn resolve_endpoint(explicit: Option<String>) -> IpcEndpoint {
     }
 }
 
+/// Best-effort IPC notification registering a Docker container with a running
+/// local daemon. Never fails or blocks the caller if the daemon is stopped.
+pub async fn notify_register_service(
+    name: &str,
+    container_name: &str,
+    auto_heal: bool,
+    idle_timeout_secs: Option<u64>,
+) {
+    let ep = ipc::default_endpoint();
+    let req = DaemonRequest::new(DaemonCommand::RegisterService {
+        name: name.to_string(),
+        container_name: container_name.to_string(),
+        auto_heal,
+        idle_timeout_secs,
+    });
+    if let Err(e) =
+        tokio::time::timeout(Duration::from_millis(500), ipc::send_request(&ep, &req)).await
+    {
+        tracing::debug!(service = %name, error = %e, "daemon not reachable for RegisterService");
+    }
+}
+
+/// Best-effort IPC notification unregistering a Docker service from a running
+/// local daemon. Never fails or blocks the caller if the daemon is stopped.
+pub async fn notify_unregister_service(name: &str) {
+    let ep = ipc::default_endpoint();
+    let req = DaemonRequest::new(DaemonCommand::UnregisterService {
+        name: name.to_string(),
+    });
+    if let Err(e) =
+        tokio::time::timeout(Duration::from_millis(500), ipc::send_request(&ep, &req)).await
+    {
+        tracing::debug!(service = %name, error = %e, "daemon not reachable for UnregisterService");
+    }
+}
+
+async fn send_daemon_op(
+    endpoint: Option<String>,
+    cmd: DaemonCommand,
+    json: bool,
+    label: &str,
+) -> i32 {
+    let ep = resolve_endpoint(endpoint);
+    let req = DaemonRequest::new(cmd);
+    match ipc::send_request(&ep, &req).await {
+        Ok(resp) if resp.ok => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&resp.payload).unwrap_or_default()
+                );
+            } else {
+                println!("[SUCCESS] {label}");
+            }
+            0
+        }
+        Ok(resp) => {
+            let msg = resp.error.unwrap_or_else(|| "daemon error".into());
+            if json {
+                println!("{}", json!({ "status": "error", "message": msg }));
+            } else {
+                eprintln!("[ERROR] {msg}");
+            }
+            1
+        }
+        Err(e) => {
+            if json {
+                println!(
+                    "{}",
+                    json!({
+                        "status": "error",
+                        "endpoint": ep.display_string(),
+                        "message": e.to_string(),
+                    })
+                );
+            } else {
+                eprintln!(
+                    "[ERROR] Could not reach daemon ({}): {e}",
+                    ep.display_string()
+                );
+            }
+            1
+        }
+    }
+}
+
 pub async fn handle_daemon(action: DaemonAction) -> i32 {
     match action {
         DaemonAction::Start {
@@ -198,13 +284,43 @@ pub async fn handle_daemon(action: DaemonAction) -> i32 {
                         );
                     } else {
                         println!(
-                            "Daemon RUNNING at {} (pid={})",
+                            "Daemon RUNNING at {} (pid={}, docker={}, total_heals={})",
                             ep.display_string(),
                             resp.payload
                                 .get("pid")
                                 .and_then(|v| v.as_u64())
-                                .unwrap_or(0)
+                                .unwrap_or(0),
+                            resp.payload
+                                .get("docker_connected")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            resp.payload
+                                .get("total_heals")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0),
                         );
+                        if let Some(ds) = resp
+                            .payload
+                            .get("docker_services")
+                            .and_then(|v| v.as_array())
+                            && !ds.is_empty()
+                        {
+                            println!("  Docker Services ({}):", ds.len());
+                            for s in ds {
+                                let name = s.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                                let cname = s
+                                    .get("container_name")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("");
+                                let state = s
+                                    .get("state")
+                                    .and_then(|v| v.get("kind"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("unknown");
+                                let heals = s.get("heals").and_then(|v| v.as_u64()).unwrap_or(0);
+                                println!("    - {name} ({cname}): {state} heals={heals}");
+                            }
+                        }
                     }
                     0
                 }
@@ -233,6 +349,58 @@ pub async fn handle_daemon(action: DaemonAction) -> i32 {
                     1
                 }
             }
+        }
+        DaemonAction::Register {
+            name,
+            container,
+            auto_heal,
+            idle_timeout_secs,
+            endpoint,
+            json,
+        } => {
+            let label = format!("Registered '{name}' -> container '{container}'");
+            send_daemon_op(
+                endpoint,
+                DaemonCommand::RegisterService {
+                    name,
+                    container_name: container,
+                    auto_heal,
+                    idle_timeout_secs,
+                },
+                json,
+                &label,
+            )
+            .await
+        }
+        DaemonAction::Unregister {
+            name,
+            endpoint,
+            json,
+        } => {
+            let label = format!("Unregistered '{name}'");
+            send_daemon_op(
+                endpoint,
+                DaemonCommand::UnregisterService { name },
+                json,
+                &label,
+            )
+            .await
+        }
+        DaemonAction::Wake {
+            name,
+            endpoint,
+            json,
+        } => {
+            let label = format!("Woke service '{name}'");
+            send_daemon_op(endpoint, DaemonCommand::Wake { name }, json, &label).await
+        }
+        DaemonAction::Drain {
+            name,
+            endpoint,
+            json,
+        } => {
+            let label = format!("Drained service '{name}'");
+            send_daemon_op(endpoint, DaemonCommand::Drain { name }, json, &label).await
         }
     }
 }

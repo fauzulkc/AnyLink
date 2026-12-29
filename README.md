@@ -17,7 +17,7 @@ As of **v2.0.0**, AnyLink ships a unified, stripped **native Rust CLI & local su
 | :--- | :--- |
 | `anylink-core` | Security guards, single child-process spawn gate, Windows Job Objects / POSIX process groups, atomic JSON registries, SSH bootstrap, and OS platform drivers. |
 | `anylink-docker` | Async `DockerBackend` trait over native Docker Engine API (`bollard`), cgroup limit helpers, event stream parser, and mockable fake backend. |
-| `anylink-mesh` | Multi-agent mesh schema, in-memory tar uploader, parallel `JoinSet` orchestrator (auto-pull & IPAM subnet fallback), file watcher (`notify 8`), and benchmark runner. |
+| `anylink-mesh` | Multi-agent mesh schema, in-memory tar uploader, parallel `JoinSet` orchestrator (auto-pull & IPAM subnet fallback), file watcher (`notify 9`), and benchmark runner. |
 | `anylink-transpile` | Lossless bi-directional Docker Compose v2/v3 & multi-doc Kubernetes YAML ↔ `mesh.json` transpiler (`.env`/`env_file`, `depends_on`, `build:`, `ConfigMap`/`Secret`, `--link-host`). |
 | `anylink-daemon` | Supervisor state machine with backoff & laptop-sleep grace, owner-only IPC (Windows Named Pipe DACL / Unix `0600` socket), and SQLite WAL idempotency store. |
 | `anylink-cli` | Unified `anylink` binary exposing `sandbox`, `mesh`, `transpile`, `link`, `unlink`, `wsl`, `daemon`, and `doctor` with `--json`. |
@@ -34,13 +34,15 @@ Measured live on a 1,500 file I/O operations workload (writes, reads, recursive 
 | **AnyLink Container ext4 Volume** | `0.191s` | `0.060s` | `15.4ms` | **`0.266s`** | ⚡ **97.8x FASTER** |
 | **Native WSL 2 / Linux ext4** | `0.078s` | `0.030s` | `6.7ms` | **`0.115s`** | 🚀 **225.7x FASTER** |
 
-### Live Multi-Agent Mesh Benchmark (`BENCHMARK_REPORT.json`)
-* **Container Cold Spin-Up**: **0.622s** (Target: < 3.0s)
-* **Cross-Volume File Latency**: **0.304ms** (Target: < 50ms — **164x faster**)
-* **Inter-Service Schema Handoff**: **23.24ms** (Target: < 500ms — **21x faster**)
-* **Sequential Write Throughput**: **765.93 MB/s** vs Host Bind **9.84 MB/s** (🚀 **77.8x faster**)
+### Live Multi-Agent Mesh Benchmark ([`test_projects/multi_agent_mesh/BENCHMARK_REPORT.json`](test_projects/multi_agent_mesh/BENCHMARK_REPORT.json))
+* **Container Cold Spin-Up (mean)**: **0.849s** (Target: < 3.0s)
+* **Cross-Volume File Latency (mean)**: **0.418ms** (Target: < 50ms — **119.5x headroom**)
+* **Inter-Service Schema Handoff**: **23.24ms** (Target: < 500ms — **21.5x headroom**)
+* **Sequential Write Throughput**: **673.49 MB/s** vs Host Bind **7.55 MB/s** (🚀 **89.2x faster**)
 * **Random 4KB IOPS**: **40,000 IOPS** vs Host Bind **1,333 IOPS** (🚀 **30.0x faster**)
 * **Blast-Radius Isolation**: Kernel OOM containment (Exit Code 137) with **0% starvation** of adjacent services.
+
+See the end-to-end production multi-service walkthrough in [`docs/PRODUCTION_SHOWCASE.md`](docs/PRODUCTION_SHOWCASE.md) and [`examples/production-ecommerce-mesh/`](examples/production-ecommerce-mesh/).
 
 ---
 
@@ -70,7 +72,7 @@ AnyLink implements native OS bridging strategies in `crates/anylink-core/src/pla
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │            Isolated Container Workspace (100% ext4 VFS)                │
-│             • 765 MB/s write / 40,000+ IOPS throughput                 │
+│             • 673.49 MB/s write / 40,000+ IOPS throughput              │
 │             • Sub-millisecond cross-service volume bus                 │
 │             • Strict resource caps (--cpus, --memory, --pids-limit)    │
 └────────────────────────────────────────────────────────────────────────┘
@@ -95,26 +97,59 @@ AnyLink implements native OS bridging strategies in `crates/anylink-core/src/pla
 
 ## 📦 Releases & Installation
 
-### Option 1: Prebuilt Stripped Rust Binaries (Recommended)
-Download the latest release archive and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/fauzulkc/AnyLink/releases):
+### Option 1: One-Line Installers (Recommended, SHA-256 Verified)
+Both installers download the matching release archive and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/fauzulkc/AnyLink/releases), verify the SHA-256 checksum, and install the stripped native binary.
+
+**Linux (`x86_64` / `aarch64`) & macOS (`aarch64`):**
+```sh
+curl -fsSL https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.sh | sh
+# Optional overrides:
+# ANYLINK_VERSION=v2.0.0 ANYLINK_INSTALL_DIR=/usr/local/bin sh install.sh
+```
+Installs to `~/.local/bin/anylink` by default.
+
+**Windows (`x86_64`, PowerShell 5.1+):**
+```powershell
+irm https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.ps1 | iex
+# Optional overrides:
+# $env:ANYLINK_VERSION = "v2.0.0"; $env:ANYLINK_INSTALL_DIR = "$env:LOCALAPPDATA\AnyLink\bin"; .\install.ps1
+```
+Installs to `%LOCALAPPDATA%\AnyLink\bin\anylink.exe` and adds it to your user `PATH` idempotently.
+
+### Option 2: Package Manager Manifests (Homebrew & Scoop)
+Repo-local manifests matching the exact release assets (`anylink-v2.0.0-<target>.tar.gz`/`.zip`):
+* **Homebrew (macOS Apple Silicon & Linux `x86_64`/`aarch64`):** [`packaging/homebrew/anylink.rb`](packaging/homebrew/anylink.rb)
+* **Scoop (Windows `x86_64`):** [`packaging/scoop/anylink.json`](packaging/scoop/anylink.json)
+
+*(Checksums are pinned from the verified v2.0.0 `SHA256SUMS.txt` release artifact.)*
+
+### Option 3: Direct Release Archives
+Download from [GitHub Releases](https://github.com/fauzulkc/AnyLink/releases):
 * `anylink-v2.0.0-x86_64-unknown-linux-gnu.tar.gz` (Linux x86_64)
 * `anylink-v2.0.0-aarch64-unknown-linux-gnu.tar.gz` (Linux ARM64)
 * `anylink-v2.0.0-aarch64-apple-darwin.tar.gz` (macOS Apple Silicon)
 * `anylink-v2.0.0-x86_64-pc-windows-msvc.zip` (Windows x86_64)
 
-### Option 2: Build Rust CLI from Source
+### Option 4: Build Rust CLI from Source
 Requires Rust `1.91+`:
 ```bash
 cargo build --release -p anylink-cli
 # Output: target/release/anylink (or anylink.exe on Windows)
 ```
 
-### Option 3: Python Compatibility Package & Legacy Windows EXEs
+### Option 5: Desktop Companion GUI (`app/`, Tauri 2)
+AnyLink includes a lightweight dark-mode Tauri 2 + React + Vite desktop companion in [`app/`](app/) (excluded from the root Cargo workspace). It connects directly to `anylink-daemon` IPC and `anylink-core` registries to provide:
+* Daemon control bar (Start / Stop / Refresh, IPC endpoint display)
+* Supervised services panel (live state badges, restart/heal counts, Wake / Drain buttons)
+* Sandboxes & links panel (`~/.wsl-linker/links.json` & `~/.wsl-linker-experimental/config.json`) with safe non-recursive unlink
+* Doctor diagnostics panel (platform strategy, Docker reachability, drive safety, symlink permissions)
+
+### Legacy Python Compatibility Package
 ```bash
 # Editable install from repository (Python 3.8+)
 pip install -e .
 ```
-Legacy Python entrypoints remain available (`scripts/sandbox_manager.py`, `scripts/mesh_orchestrator.py`, `scripts/manifest_transpiler.py`, `wsl_linker.py`) alongside the existing `v1.0` Windows portable executable (`WSL Linker.exe`) on GitHub Releases.
+Legacy Python scripts remain solely for compatibility and existing tests — see [`scripts/DEPRECATED.md`](scripts/DEPRECATED.md) for the complete migration table mapping every Python subcommand to `anylink`.
 
 ---
 
@@ -190,14 +225,33 @@ anylink wsl run npm test
 anylink wsl remove my-app
 ```
 
-### Local Supervisor & IPC Daemon
+### Local Supervisor & Event-Driven IPC Daemon
+Monitors live Docker events (`die`, `oom`, `stop`, `start`) for registered services, auto-healing crashed or OOM-killed containers with backoff, circuit-breaker limits, and laptop-sleep clock-jump grace:
+
 ```bash
+# Start, inspect, and stop the local daemon
 anylink daemon start
 anylink daemon status --json
 anylink daemon stop
+
+# Register/unregister services for event-driven auto-heal & idle supervision
+anylink daemon register api --container shop-api --auto-heal --idle-timeout-secs 300
+anylink daemon unregister api
+
+# On-demand lifecycle control
+anylink daemon drain api
+anylink daemon wake api
 ```
 
-> **Legacy Python equivalents:** `python scripts/sandbox_manager.py ...`, `python scripts/mesh_orchestrator.py ...`, and `python scripts/manifest_transpiler.py ...` share the same registry format (`~/.wsl-linker/links.json` and `~/.wsl-linker-experimental/config.json`).
+> **Legacy Python equivalents:** See [`scripts/DEPRECATED.md`](scripts/DEPRECATED.md) for the full 1:1 migration map from `sandbox_manager.py`, `mesh_orchestrator.py`, `manifest_transpiler.py`, and `wsl_linker.py` to `anylink`. Both share `~/.wsl-linker/links.json` and `~/.wsl-linker-experimental/config.json`.
+
+---
+
+## 🏗️ Production Showcase
+
+Explore the end-to-end multi-service deployment proof, Compose/K8s transpilation walkthrough, and WSL 2 external-drive verification:
+* **Showcase report:** [`docs/PRODUCTION_SHOWCASE.md`](docs/PRODUCTION_SHOWCASE.md)
+* **Runnable example stack:** [`examples/production-ecommerce-mesh/`](examples/production-ecommerce-mesh/)
 
 ---
 

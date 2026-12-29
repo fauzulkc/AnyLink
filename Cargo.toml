@@ -8,6 +8,7 @@ members = [
     "crates/anylink-daemon",
     "crates/anylink-cli",
 ]
+exclude = ["app/src-tauri"]
 
 [workspace.package]
 version = "2.0.0"

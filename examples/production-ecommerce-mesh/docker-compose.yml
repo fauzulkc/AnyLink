@@ -1,0 +1,193 @@
+name: shop-platform
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: shop-postgres
+    restart: unless-stopped
+    command: ["postgres"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - shop_pgdata:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512m
+          pids: 128
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - shop_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: shop-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - shop_redis:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+          pids: 64
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - shop_net
+
+  api-gateway:
+    image: python:3.12-alpine
+    container_name: shop-api-gateway
+    restart: unless-stopped
+    working_dir: /app
+    command:
+      - sh
+      - -c
+      - "which psql >/dev/null 2>&1 || apk add --no-cache postgresql-client >/dev/null 2>&1; exec python3 -u /app/server.py"
+    env_file:
+      - .env
+    environment:
+      SERVICE_NAME: api-gateway
+      LISTEN_PORT: "8080"
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ./api-gateway:/app
+      - shop_contracts:/shared/contracts
+    depends_on:
+      - postgres
+      - redis
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+          pids: 64
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - shop_net
+
+  order-worker:
+    image: python:3.12-alpine
+    container_name: shop-order-worker
+    restart: unless-stopped
+    working_dir: /app
+    command:
+      - sh
+      - -c
+      - "which psql >/dev/null 2>&1 || apk add --no-cache postgresql-client >/dev/null 2>&1; exec python3 -u /app/worker.py"
+    env_file:
+      - .env
+    environment:
+      SERVICE_NAME: order-worker
+      WORKER_ID: worker-01
+    volumes:
+      - ./order-worker:/app
+      - shop_contracts:/shared/contracts
+    depends_on:
+      - postgres
+      - redis
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+          pids: 64
+    networks:
+      - shop_net
+
+  analytics-service:
+    image: python:3.12-alpine
+    container_name: shop-analytics-service
+    restart: unless-stopped
+    working_dir: /app
+    command:
+      - sh
+      - -c
+      - "which psql >/dev/null 2>&1 || apk add --no-cache postgresql-client >/dev/null 2>&1; exec python3 -u /app/analytics.py"
+    env_file:
+      - .env
+    environment:
+      SERVICE_NAME: analytics-service
+      LISTEN_PORT: "8081"
+    ports:
+      - "127.0.0.1:18081:8081"
+    volumes:
+      - ./analytics-service:/app
+      - shop_contracts:/shared/contracts
+    depends_on:
+      - postgres
+      - redis
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+          pids: 64
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - shop_net
+
+  frontend-web:
+    image: python:3.12-alpine
+    container_name: shop-frontend-web
+    restart: unless-stopped
+    working_dir: /app
+    command: ["python3", "-u", "/app/app.py"]
+    env_file:
+      - .env
+    environment:
+      SERVICE_NAME: frontend-web
+      LISTEN_PORT: "8082"
+    ports:
+      - "127.0.0.1:18082:8082"
+    volumes:
+      - ./frontend-web:/app
+    depends_on:
+      - api-gateway
+      - analytics-service
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128m
+          pids: 64
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - shop_net
+
+volumes:
+  shop_pgdata:
+    driver: local
+  shop_redis:
+    driver: local
+  shop_contracts:
+    driver: local
+
+networks:
+  shop_net:
+    driver: bridge

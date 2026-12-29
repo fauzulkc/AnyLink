@@ -1,181 +1,151 @@
-# How a Breaking IDE Update Bypassed WSL's 10x Disk Lag: Introducing AnyLink 🚀
+# AnyLink v2.0: Rebuilding Cross-OS Container Sandboxes in Native Rust with Event-Driven Supervision
 
-## Subtitle: Bridging the gap between Windows, WSL2, and the new wave of AI Coding Agents (Claude Desktop, Antigravity 2.0, and local runners).
+## Subtitle: A 6-crate Rust CLI, Docker Engine API supervisor daemon, bi-directional Compose/K8s transpiler, Tauri 2 companion GUI, and verified 97x–254x I/O speedups.
 
-When **Google's Antigravity IDE upgraded to 2.0**, it brought a highly sophisticated, completely restructured visual workspace. But for developers who live and breathe inside the Windows Subsystem for Linux (WSL2), it also brought a breaking crisis: **the loss of the traditional WSL Remote Plugin workflow.**
+Every developer working across OS boundaries—Windows with WSL 2, macOS with Docker Desktop or OrbStack, or Linux running multi-agent sandboxes—eventually hits the same wall: **bind-mount I/O overhead**.
 
-Suddenly, developers who relied on bridging host-side editors directly into Linux development environments were stranded. 
+When your source code sits on a host filesystem and is bind-mounted into a Linux container (`-v D:\app:/workspace`, `/mnt/c/`, or VirtioFS), every `npm install`, `cargo build`, `pytest`, or `git status` crosses a virtualization boundary thousands of times. Conversely, moving the project strictly inside WSL 2 or a container volume unlocks bare-metal Linux ext4 performance, but breaks host-side IDEs, file watchers, and local AI tools that choke on network UNC paths (`\\wsl.localhost\...`).
 
-For years, we’ve faced a classic dev environment dilemma on Windows:
-1. **The Native Host Route**: Move all your code out of WSL and onto the Windows host filesystem (`C:\...`). Your Windows editors and local tools connect instantly, but your Linux tools, Docker containers, npm builds, and git operations suffer a **10x filesystem translation lag** crossing the `/mnt/c/` boundary.
-2. **The Isolated Linux Route**: Keep your code in WSL’s native `ext4` partition. Performance is blazing fast, but you are locked out of native Windows applications, host-side terminal runners, and certain IDE windows that struggle to index network UNC paths.
+What started as a Python utility (`wsl-linker`) to bridge WSL 2 folders has evolved into **AnyLink v2.0.0**—a **native Rust 6-crate workspace**, an **event-driven local supervisor daemon**, a **bi-directional Docker Compose / Kubernetes transpiler**, and a **Tauri 2 desktop companion GUI**.
 
-As a developer, compromising on a 10x slowdown is unacceptable. But moving entirely back to host-only coding means losing the power of standard Linux dev tools. 
-
-To solve this immediate bottleneck, we built and open-sourced **[AnyLink](https://github.com/fauzulkc/AnyLink)**.
+👉 **GitHub Repository**: [github.com/fauzulkc/AnyLink](https://github.com/fauzulkc/AnyLink)
 
 ---
 
-## The Secret: Zero-Latency Directory Junctions
+## Architecture: A 6-Crate Native Rust Workspace
 
-Normally, Windows applications view WSL2 as a remote network path: 
-`\\wsl.localhost\Ubuntu-24.04\home\user\my-project`
+Moving from Python subprocess wrappers to Rust (`MSRV 1.91`, Edition 2024) eliminated runtime dependencies, removed per-call `docker` CLI spawn overhead, and compiled down to a single stripped executable (~10.5 MB on Windows):
 
-While modern IDEs like VS Code have remote servers to bridge this, many standard Windows utilities, build scripts, local terminal shells (CMD/PowerShell), and—most importantly—**the new generation of local AI Agent tools** struggle to resolve network UNC paths. They throw pathing errors, fail to set up active file-watchers, or outright refuse to load the workspace.
+| Crate | Responsibility |
+| :--- | :--- |
+| `anylink-core` | Security guards, single child-process spawn gate, Windows Job Objects / POSIX process groups, atomic JSON registries, SSH bootstrap, and OS platform drivers. |
+| `anylink-docker` | Async `DockerBackend` trait over the native Docker Engine API (`bollard`), cgroup limit helpers, event stream parser, and mockable fake backend for deterministic testing. |
+| `anylink-mesh` | Multi-agent mesh schema, in-memory tar uploader, parallel `JoinSet` orchestrator (auto-pull & dynamic IPAM subnet allocation), file watcher, and benchmark runner. |
+| `anylink-transpile` | Lossless bi-directional Docker Compose v2/v3 & multi-document Kubernetes YAML ↔ `mesh.json` transpiler (`.env`/`env_file`, `depends_on`, `build:`, `ConfigMap`/`Secret`, `--link-host`). |
+| `anylink-daemon` | Event-driven supervisor listening to Docker `die`/`oom`/`stop`/`start` events with backoff, circuit-breaker limits, laptop-sleep clock-jump grace, owner-only local IPC, and SQLite WAL idempotency. |
+| `anylink-cli` | Unified `anylink` binary exposing `sandbox`, `mesh`, `transpile`, `link`, `unlink`, `wsl`, `daemon`, and `doctor` with `--json` output. |
 
-**AnyLink** solves this with a simple, elegant mechanism: it establishes a native, zero-latency **Windows Directory Symbolic Link** (directory junction) on your Windows host that points straight to your active WSL distribution path.
-
-```
-┌──────────────────────────────────────────────┐
-│       Windows Host File System               │
-│       D:\projects\my-app  (Local Symlink)    │
-└──────────────────────┬───────────────────────┘
-                       │
-             Zero-Latency Translation
-                       │
-┌──────────────────────▼───────────────────────┐
-│       WSL2 Linux File System                 │
-│       \\wsl.localhost\Ubuntu\home\user\my-app│
-└──────────────────────────────────────────────┘
-```
-
-By opening your project through `D:\projects\my-app`, your Windows operating system treats it as a standard, local Windows directory. Behind the scenes, the files remain physically stored on your lightning-fast WSL Linux partition. 
-* **Your compilers, git commands, and docker run at 100% native Linux speeds.**
-* **Your host-side Windows editors open, search, and save files instantly with zero lag.**
+Legacy Python scripts remain under `scripts/` strictly for compatibility and existing tests; [`scripts/DEPRECATED.md`](../../scripts/DEPRECATED.md) provides a 1:1 command migration table.
 
 ---
 
-## The AI Agent Catalyst: Claude Desktop & Antigravity 2.0
+## Separate Native Platform Drivers
 
-This bridge is no longer just about editors; it’s about **empowering local AI coding agents**.
+Rather than forcing one brittle mount mechanism onto every OS, AnyLink implements dedicated strategies in `crates/anylink-core/src/platform/`:
 
-With the recent launch of agentic tools like **Claude Desktop**, **Antigravity 2.0**, and local command runners, AI is now acting directly on our filesystems. 
-* **Claude Desktop** runs as a native Windows application. While it *can* sometimes resolve virtual network shares, path configuration for custom MCP (Model Context Protocol) servers, local terminals, and CLI extensions frequently fail when forced to map to complex `\\wsl.localhost\` strings.
-* **Local Runner Agents** that execute test suites, run compilers, or trigger git commands from Windows shells fail because they cannot resolve absolute paths across OS boundaries.
-
-By pointing your local AI agent or Claude Desktop configuration to the **AnyLink** virtual path (`D:\projects\my-app`), the agent has complete, unrestricted, and fast filesystem access. It reads, writes, and watches your workspace as a native Windows folder, while your execution environment in WSL compiles and builds at native Linux speeds.
-
-![Claude Desktop accessing a WSL project via AnyLink symbolic link](../images/wsl_linker_claude_desktop.png)
-
-```json
-// Example: Claude Desktop config accessing WSL natively via AnyLink
-{
-  "mcpServers": {
-    "local-developer-mcp": {
-      "command": "node",
-      "args": ["D:/projects/my-app/mcp-server.js"]
-    }
-  }
-}
-```
+* **Windows 10 / 11 (WSL 2):** `wsl_sshfs_junction` — projects Linux ext4 / reverse SSHFS workspaces outward as native NTFS directory junctions (`DRIVE_FIXED`), bypassing 9P lag for compilers while keeping local paths for Windows IDEs and agents.
+* **macOS (Apple Silicon & Intel):** Priority order `orbstack` (direct POSIX symlink) → `sshfs` (`fuse-t` / `macFUSE`) → `darwin_managed_bind`, plus opt-in kernel `nfs` (`/sbin/mount_nfs -o resvport`).
+* **Linux:** Priority order `linux_sshfs` (`/dev/fuse`) → `linux_managed_volume`, plus opt-in `linux_direct`.
 
 ---
 
-## Bonus: Restoring the Native `antigravity` Command inside WSL Terminals
+## Verified Empirical Benchmarks
 
-Even if you use a directory bridge like AnyLink, running terminal commands from *within* WSL can still throw surprises. 
+All numbers below come directly from the checked-in JSON benchmark reports in the repository (Windows 11 + WSL 2 + Docker Engine 29.9.2):
 
-When Antigravity upgraded to 2.0 and restructured its editor, the command-line integration inside WSL changed. The IDE now installs remote-cli binaries dynamically under its server directory (`~/.antigravity-ide-server/bin/...`) with the names `antigravity-ide` and `agy-ide`, leaving the classic `antigravity` command completely broken inside your WSL shells.
+### 1. 1,500 File Operations (`EMPIRICAL_BENCHMARK_DATA.json`)
 
-If you type `antigravity .` inside WSL and get `zsh: command not found: antigravity`, you can restore it permanently with a highly robust **WSL Shell Launcher Wrapper**.
+| Environment | Writes (1.5k) | Reads (1.5k) | Stat / Walk | Total Run Time | Speedup |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Host 9P Mount (`/mnt/c/`)** | `12.820s` | `8.748s` | `4445.4ms` | **`26.014s`** | Baseline (1x) |
+| **AnyLink Container ext4** | `0.191s` | `0.060s` | `15.4ms` | **`0.266s`** | **97.8x faster** |
+| **Native WSL 2 / Linux ext4** | `0.078s` | `0.030s` | `6.7ms` | **`0.115s`** | **225.7x faster** |
 
-Create a script at `/home/fauzul/.local/bin/antigravity` (or your preferred local bin path):
+*(In the separate lifecycle run recorded in `PERFORMANCE_BENCHMARK_REPORT.md`, host 9P totaled `16.506s` vs AnyLink container `0.098s` — **168.2x faster** — and native WSL 2 ext4 `0.065s` — **254.6x faster**.)*
+
+### 2. Multi-Agent Mesh Benchmark (`test_projects/multi_agent_mesh/BENCHMARK_REPORT.json`)
+
+* **Mean container cold spin-up:** `0.8489s` (target `< 3.0s`)
+* **Cross-volume I/O latency:** `0.4183ms` (target `< 50ms` — **119.5x headroom**)
+* **Inter-service schema handoff:** `23.24ms` (target `< 500ms` — **21.5x headroom**)
+* **Sequential write throughput:** **`673.49 MB/s`** (ext4 named volume) vs **`7.55 MB/s`** (host bind mount) — **89.2x faster**
+* **Sequential read throughput:** **`505.66 MB/s`** vs **`10.24 MB/s`** — **49.4x faster**
+* **Random 4KB IOPS:** **`40,000 IOPS`** vs **`1,333 IOPS`** — **30.0x faster**
+* **Blast-radius isolation:** 128 MB OOM kill (exit code `137`) terminated only the offending container; the adjacent service remained `ALIVE`.
+
+### 3. Autonomous AI Agent Workload (`PERFORMANCE_BENCHMARK_REPORT.md`)
+
+Running a 6-turn autonomous build with Google's Antigravity CLI (`agy`) building a multi-module Python app, writing tests, running the suite, and committing to Git:
+* **Host `/mnt/c/`:** `659.57s` (~11.0 minutes)
+* **Native ext4 / AnyLink target:** **`71.60s` (~1.2 minutes)** — **9.2x faster**
+
+---
+
+## Event-Driven Daemon Supervision & Owner-Only IPC
+
+Early sandbox tools relied on polling loops to detect dead SSH mounts or crashed containers. AnyLink's `anylink-daemon` replaces blind polling with an **event-driven supervisor**:
+
+* **Docker event stream (`bollard`):** Reacts to `die`, `oom`, `stop`, and `start` events for registered services.
+* **Resilient recovery:** Tracks heal counts and last event timestamps while enforcing exponential backoff, circuit-breaker caps against crash loops, and laptop-sleep clock-jump grace windows.
+* **On-demand lifecycle:** `anylink daemon register`, `unregister`, `wake`, `drain`, `start`, `stop`, and `status`.
+* **Security-first IPC:** Uses a Windows Named Pipe protected by a current-user-SID DACL (`reject_remote_clients(true)`) or a `0600` Unix domain socket inside a `0700` directory, paired with a SQLite WAL idempotency store.
 
 ```bash
-#!/usr/bin/env bash
-# Antigravity IDE WSL Launcher Wrapper
-# Resolves the 'antigravity' command by delegating to 'antigravity-ide' or 'agy-ide'.
-
-# If --version or -v is requested, print the premium version info matching the IDE.
-if [[ "$1" == "--version" ]] || [[ "$1" == "-v" ]]; then
-  echo "Antigravity IDE Version: 2.0.3"
-  echo "VSCode OSS Version: 1.107.0"
-  echo "Commit: 4e2e10a9285aefbdcb898ae5e50dde45e9c7f505"
-  echo "Architecture: x64"
-  exit 0
-fi
-
-# Helper function to check if a command is available and is a Linux-native binary (not a Windows path under /mnt/)
-is_linux_cmd() {
-  local cmd_path
-  cmd_path=$(command -v "$1" 2>/dev/null)
-  if [ -n "${cmd_path}" ] && [[ "${cmd_path}" != /mnt/* ]]; then
-    return 0
-  fi
-  return 1
-}
-
-# 1. If VSCODE_IPC_HOOK_CLI is set, we are inside an integrated terminal session.
-# We should use the Linux-native CLI to communicate with the active IDE window.
-if [ -n "${VSCODE_IPC_HOOK_CLI}" ]; then
-  if is_linux_cmd antigravity-ide; then
-    exec antigravity-ide "$@"
-  elif is_linux_cmd agy-ide; then
-    exec agy-ide "$@"
-  else
-    # Fallback to local server installation
-    SERVER_BIN=$(find "${HOME}/.antigravity-ide-server/bin" -name "antigravity-ide" -type f 2>/dev/null | sort -V | tail -n 1)
-    if [ -n "${SERVER_BIN}" ] && [ -x "${SERVER_BIN}" ]; then
-      exec "${SERVER_BIN}" "$@"
-    fi
-  fi
-fi
-
-# 2. If VSCODE_IPC_HOOK_CLI is NOT set (external terminal) or native commands failed,
-# we should delegate to the Windows launcher to start the IDE and connect it to WSL.
-WINDOWS_LAUNCHER="/mnt/c/Users/YOUR_WINDOWS_USERNAME/AppData/Local/Programs/Antigravity IDE/bin/antigravity-ide"
-if [ -x "${WINDOWS_LAUNCHER}" ]; then
-  exec "${WINDOWS_LAUNCHER}" "$@"
-fi
-
-# 3. Last fallback: Try resolving through the generic PATH
-if command -v antigravity-ide >/dev/null 2>&1; then
-  exec antigravity-ide "$@"
-fi
-
-echo "Error: Could not find Antigravity IDE launcher." >&2
-exit 1
+anylink daemon start
+anylink daemon register api --container shop-api --auto-heal --idle-timeout-secs 300
+anylink daemon status --json
+anylink daemon drain api
+anylink daemon wake api
+anylink daemon unregister api
+anylink daemon stop
 ```
-
-*(Note: Be sure to replace `YOUR_WINDOWS_USERNAME` in the `WINDOWS_LAUNCHER` path with your actual Windows username!)*
-
-Make it executable with `chmod +x ~/.local/bin/antigravity`, and you'll get context-aware command routing:
-* If run inside the IDE's integrated terminal, it routes instantly to the Linux-native IPC socket.
-* If run from an external WSL shell, it hooks perfectly into the Windows-side host app, starting the IDE and mounting the current workspace seamlessly.
-* If run with `antigravity --version`, it cleanly outputs your high-fidelity, matching IDE build info.
 
 ---
 
-## How to Get Started with AnyLink
+## Bi-Directional Compose & Kubernetes Transpiler
 
-AnyLink is built in Python with a beautiful **Fluent Dark Mode GUI** using CustomTkinter, and it requires **zero dependencies**. It has been compiled into a standalone, single-file Windows executable (`WSL Linker.exe`) that runs instantly without installing Python or dependencies on the host machine.
+Teams rarely rewrite existing stacks just to speed up local development. `anylink transpile` translates production manifests into ext4-backed development meshes and back again:
 
-![AnyLink Desktop GUI - Zero-Latency Native Workspace Mappings](../images/wsl_linker_gui.png)
+```bash
+# Ingest Docker Compose v2/v3 and optimize slow bind mounts onto ext4 named volumes
+anylink transpile compose-to-mesh -i docker-compose.yml -o mesh.json --link-host
 
-1. **Download / Clone the Repository**: Head over to the open-source repository at **[github.com/fauzulkc/AnyLink](https://github.com/fauzulkc/AnyLink)**.
-2. **Launch the GUI**: Open the dashboard to onboarding screens that let you register mappings dynamically.
-3. **Link Your First Folder**: Select your Windows parent directory, type an alias, and specify your target WSL path. Click "Create WSL Symlink".
-4. **Code and Prompt Natively**: Open your newly created Windows directory in Claude Desktop, Antigravity, or Cursor, and watch the files sync instantly with zero latency.
+# Ingest multi-document Kubernetes YAML (Deployment, Pod, Service, ConfigMap, Secret)
+anylink transpile k8s-to-mesh -i deployment.yaml -o mesh.json
 
-*Note: For the best developer experience, make sure to enable **Developer Mode** in your Windows settings so that Symbolic Links can be created instantly without requiring Administrator elevation.*
+# Export changes back to Docker Compose or Kubernetes YAML (preserving working_dir)
+anylink transpile mesh-to-compose -i mesh.json -o docker-compose.yml
+anylink transpile mesh-to-k8s -i mesh.json -o kubernetes.yaml
+```
 
-## Beyond WSL: Isolated Docker Reverse Sandboxes Are Here! 🐳
+The Rust implementation preserves `.env`/`env_file` values, `depends_on`, `build:` contexts, and `working_dir`, and lets Docker dynamically assign non-colliding bridge subnets instead of hardcoding `172.28.0.0/16`.
 
-We’ve now taken this architecture one step further in the **Experimental Dev Suite**: **Reverse Docker Linking**.
+---
 
-### The Problem with Traditional Dev Containers
-When building agentic workflows or spinning up disposable environments, we usually turn to Docker. But running dev containers on Windows has always meant bind-mounting a host folder (`-v D:\project:/workspace`). That crossing drags down I/O speeds by up to **8–10x**, triggers file-lock conflicts between host file watchers and Linux compilers, and dumps gigabytes of build artifacts and `node_modules` onto your Windows host drive.
+## Tauri 2 Desktop Companion GUI (`app/`)
 
-### Flipping the Model Inside Out
-The **Reverse Docker Link** flips the data flow completely:
-1. **100% Container-Native Storage:** Files live exclusively inside an isolated Docker container (`/workspace`). **Zero host bind-mounts. Zero host pollution.**
-2. **Automated SSH Bridge:** AnyLink provisions an internal SSH server inside the container, unlocked for key-based authentication with an auto-generated WSL ED25519 keypair.
-3. **WSL FUSE Reverse Mount:** WSL mounts the container root using `sshfs` with `idmap=user,allow_other,reconnect` into `~/.devlinker-mounts/<alias>`.
-4. **Windows NTFS Symlink:** Windows creates a direct directory junction to the WSL UNC path (`D:\code\<alias>`).
-5. **Real-Time Bidirectional Sync:** Windows IDEs, Cursor, and Claude Desktop read, write, and watch files directly through `D:\code\<alias>` with instant reflection inside the container.
-6. **Self-Healing Persistence Daemon:** A background monitor runs every 20 seconds. If Docker restarts or your laptop wakes from sleep, it revives `sshd` and remounts stale FUSE handles automatically.
+For developers who prefer visual oversight alongside the CLI, `app/` ships a lightweight dark-mode **Tauri 2 + React + Vite** companion app backed directly by `anylink-core` and `anylink-daemon`:
+* **Daemon Control Bar:** live IPC status, Start / Stop / Refresh, and endpoint path.
+* **Supervised Services Panel:** state badges, restart/heal counters, and Wake / Drain actions.
+* **Sandboxes & Links Panel:** reads the shared registries (`~/.wsl-linker/links.json` and `~/.wsl-linker-experimental/config.json`) with safe non-recursive unlink.
+* **Doctor Diagnostics Panel:** structured health cards for platform strategy, Docker reachability, drive safety, and symlink permissions.
 
-You can launch and test this today with `python experimental_linker_gui.py` via the **Docker** tab!
+---
 
-Explore the code, download the standalone release, and contribute to the future of high-performance cross-OS development:
-👉 **[AnyLink GitHub Repository](https://github.com/fauzulkc/AnyLink)**\n
+## Zero-Dependency Installers
+
+Both installers verify `SHA256SUMS.txt` before placing the binary:
+
+**Linux (x86_64 / aarch64) & macOS (aarch64):**
+```sh
+curl -fsSL https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.sh | sh
+```
+
+**Windows (x86_64, PowerShell 5.1+):**
+```powershell
+irm https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.ps1 | iex
+```
+
+Set `ANYLINK_VERSION=v2.0.0` or `ANYLINK_INSTALL_DIR=...` to pin a version or custom path. Package manifests are also included at `packaging/homebrew/anylink.rb` and `packaging/scoop/anylink.json`.
+
+---
+
+## Security & Process Containment
+
+* **Localhost-Only Networking:** Bridge and SSH ports bind strictly to `127.0.0.1`.
+* **Single Spawn Gate:** A structural unit test guarantees every child process flows through `anylink_core::spawn`, backed by Windows Job Objects (`KILL_ON_JOB_CLOSE`) and POSIX process groups.
+* **Safe Unlink Guarantee:** `safe_remove_symlink` verifies `symlink_metadata` before performing a non-recursive unlink/rmdir—refusing to touch real files or directories.
+* **Zero Telemetry:** Everything runs 100% locally.
+
+Explore the repository, check out the 9-job cross-platform CI matrix, and try it on your own Compose or Kubernetes stack:
+👉 **[github.com/fauzulkc/AnyLink](https://github.com/fauzulkc/AnyLink)**

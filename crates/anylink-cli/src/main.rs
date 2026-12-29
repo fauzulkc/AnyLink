@@ -455,6 +455,59 @@ pub enum DaemonAction {
         #[arg(long)]
         json: bool,
     },
+    /// Register a Docker container for event-driven daemon supervision.
+    Register {
+        /// Logical service name.
+        name: String,
+        /// Docker container name or ID.
+        #[arg(long = "container")]
+        container: String,
+        /// Automatically restart the container on unexpected die/oom events.
+        #[arg(long = "auto-heal")]
+        auto_heal: bool,
+        /// Optional idle timeout in seconds before draining the container.
+        #[arg(long = "idle-timeout-secs")]
+        idle_timeout_secs: Option<u64>,
+        /// Override local IPC endpoint.
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// Output machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Unregister a supervised Docker service from the local daemon.
+    Unregister {
+        /// Logical service name.
+        name: String,
+        /// Override local IPC endpoint.
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// Output machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Wake a stopped supervised service or Docker container.
+    Wake {
+        /// Logical service name.
+        name: String,
+        /// Override local IPC endpoint.
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// Output machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Drain and cleanly stop a supervised service or Docker container.
+    Drain {
+        /// Logical service name.
+        name: String,
+        /// Override local IPC endpoint.
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// Output machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[tokio::main]

@@ -89,6 +89,20 @@ pub enum DaemonCommand {
     Drain {
         name: String,
     },
+    RegisterService {
+        name: String,
+        container_name: String,
+        #[serde(default)]
+        auto_heal: bool,
+        #[serde(default)]
+        idle_timeout_secs: Option<u64>,
+    },
+    UnregisterService {
+        name: String,
+    },
+    HealService {
+        name: String,
+    },
     Stop,
     IdemBegin {
         key: String,
@@ -173,7 +187,16 @@ fn _idem_state_check(_s: IdemState) {}
 /// Callback executed for each decoded [`DaemonRequest`].
 pub type RequestHandler = Arc<dyn Fn(DaemonRequest) -> DaemonResponse + Send + Sync>;
 
-async fn handle_stream<S>(stream: S, handler: RequestHandler) -> Result<()>
+/// Async callback executed for each decoded [`DaemonRequest`].
+pub type AsyncRequestHandler = Arc<
+    dyn Fn(
+            DaemonRequest,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = DaemonResponse> + Send>>
+        + Send
+        + Sync,
+>;
+
+async fn handle_stream<S>(stream: S, handler: AsyncRequestHandler) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -202,7 +225,7 @@ where
         }
 
         let resp = match serde_json::from_str::<DaemonRequest>(trimmed) {
-            Ok(req) => handler(req),
+            Ok(req) => handler(req).await,
             Err(e) => {
                 DaemonResponse::err("invalid".to_string(), format!("invalid request JSON: {e}"))
             }
@@ -244,6 +267,19 @@ where
 pub async fn spawn_server(
     endpoint: IpcEndpoint,
     handler: RequestHandler,
+    shutdown: watch::Receiver<bool>,
+) -> Result<tokio::task::JoinHandle<()>> {
+    let async_handler: AsyncRequestHandler = Arc::new(move |req| {
+        let h = Arc::clone(&handler);
+        Box::pin(async move { h(req) })
+    });
+    spawn_server_async(endpoint, async_handler, shutdown).await
+}
+
+/// Spawns an owner-only local IPC server backed by an async request handler.
+pub async fn spawn_server_async(
+    endpoint: IpcEndpoint,
+    handler: AsyncRequestHandler,
     shutdown: watch::Receiver<bool>,
 ) -> Result<tokio::task::JoinHandle<()>> {
     #[cfg(windows)]
@@ -304,7 +340,7 @@ mod unix_ipc {
 
     pub async fn spawn_server(
         path: PathBuf,
-        handler: RequestHandler,
+        handler: AsyncRequestHandler,
         mut shutdown: watch::Receiver<bool>,
     ) -> Result<tokio::task::JoinHandle<()>> {
         if let Some(parent) = path.parent() {
@@ -495,7 +531,7 @@ mod windows_ipc {
 
     pub async fn spawn_server(
         name: String,
-        handler: RequestHandler,
+        handler: AsyncRequestHandler,
         mut shutdown: watch::Receiver<bool>,
     ) -> Result<tokio::task::JoinHandle<()>> {
         let sd = Arc::new(OwnerOnlySd::for_current_user()?);

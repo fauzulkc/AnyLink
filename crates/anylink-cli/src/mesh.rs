@@ -4,10 +4,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anylink_docker::BollardClient;
-use anylink_mesh::{BenchmarkOptions, MeshOrchestrator, find_mesh_file, run_benchmark};
+use anylink_mesh::{
+    BenchmarkOptions, MeshOrchestrator, find_mesh_file, load_topology, run_benchmark,
+};
 use serde_json::json;
 
 use crate::MeshAction;
+use crate::daemon_cmd;
 use crate::idem::{self, GuardOutcome};
 
 fn print_err(json_mode: bool, msg: &str) {
@@ -78,6 +81,10 @@ pub async fn handle_mesh(action: MeshAction) -> i32 {
 
             match orch.up(&mesh_file).await {
                 Ok(report) => {
+                    for (svc, cname) in &report.containers {
+                        let reg_name = format!("{}:{svc}", report.mesh);
+                        daemon_cmd::notify_register_service(&reg_name, cname, true, None).await;
+                    }
                     let rendered = serde_json::to_string_pretty(&report).unwrap_or_default();
                     idem::complete(idempotency_key.as_deref(), "mesh_up", &rendered).await;
                     if json {
@@ -146,8 +153,21 @@ pub async fn handle_mesh(action: MeshAction) -> i32 {
                 }
             };
 
+            let topology_services: Vec<String> = load_topology(&mesh_file)
+                .map(|t| {
+                    let mesh_name = t.resolved_mesh_name();
+                    t.services
+                        .keys()
+                        .map(|svc| format!("{mesh_name}:{svc}"))
+                        .collect()
+                })
+                .unwrap_or_default();
+
             match orch.down(&mesh_file, keep_volumes).await {
                 Ok(report) => {
+                    for reg_name in &topology_services {
+                        daemon_cmd::notify_unregister_service(reg_name).await;
+                    }
                     let rendered = serde_json::to_string_pretty(&report).unwrap_or_default();
                     idem::complete(idempotency_key.as_deref(), "mesh_down", &rendered).await;
                     if json {

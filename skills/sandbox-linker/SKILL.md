@@ -38,7 +38,14 @@ Activate this skill whenever:
 
 ## CLI Interface (`anylink`)
 
-Prefer the unified native Rust CLI binary **`anylink`** (built from `crates/anylink-cli` or downloaded from [GitHub Releases](https://github.com/fauzulkc/AnyLink/releases)). If `anylink` is not installed on `PATH`, fall back to the Python compatibility scripts under `scripts/` (`sandbox_manager.py`, `mesh_orchestrator.py`, `manifest_transpiler.py`).
+Prefer the unified native Rust CLI binary **`anylink`** (built from `crates/anylink-cli` or installed via `install.sh` / `install.ps1` / Homebrew / Scoop from [GitHub Releases](https://github.com/fauzulkc/AnyLink/releases)).
+
+**Zero-dependency installers (SHA-256 verified):**
+- Linux (`x86_64` / `aarch64`) & macOS (`aarch64`): `curl -fsSL https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.sh | sh` (override with `ANYLINK_VERSION`, `ANYLINK_INSTALL_DIR`)
+- Windows (`x86_64`, PowerShell): `irm https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.ps1 | iex` (override with `$env:ANYLINK_VERSION`, `$env:ANYLINK_INSTALL_DIR`)
+- Package manifests: `packaging/homebrew/anylink.rb` (Homebrew) and `packaging/scoop/anylink.json` (Scoop)
+
+If `anylink` is not installed on `PATH`, fall back to the deprecated Python compatibility scripts under `scripts/` (see `scripts/DEPRECATED.md` for the exact 1:1 migration map).
 
 ### Script Fallback Resolution Order
 1. Current workspace: `scripts/sandbox_manager.py` or `D:\code\sandbox-linker\scripts\sandbox_manager.py`
@@ -186,15 +193,36 @@ anylink mesh down --file mesh.json
 
 ---
 
-## Local Supervisor & IPC Daemon
+## Local Supervisor & Event-Driven IPC Daemon
+
+Monitors live Docker events (`die`, `oom`, `stop`, `start`) for registered services, auto-healing crashed or OOM-killed containers with backoff, circuit-breaker caps, and laptop-sleep clock-jump grace:
 
 ```bash
+# Lifecycle management
 anylink daemon start
 anylink daemon status --json
 anylink daemon stop
+
+# Service supervision registration
+anylink daemon register <name> --container <cname> --auto-heal --idle-timeout-secs 300
+anylink daemon unregister <name>
+
+# On-demand wake / idle drain
+anylink daemon drain <name>
+anylink daemon wake <name>
 ```
 
 Uses a Windows Named Pipe with a current-user-SID DACL or a `0600` Unix domain socket inside a `0700` directory, with SQLite WAL idempotency tracking.
+
+## Desktop Companion GUI (`app/`)
+
+A lightweight Tauri 2 + React + Vite desktop dashboard lives in `app/` for visual daemon control, supervised service wake/drain, sandbox/link inspection (with safe non-recursive unlink), and `doctor` diagnostics.
+
+## Production Showcase & References
+
+- End-to-end multi-service proof: `docs/PRODUCTION_SHOWCASE.md`
+- Runnable example stack: `examples/production-ecommerce-mesh/`
+- Legacy Python migration guide: `scripts/DEPRECATED.md`
 
 ---
 

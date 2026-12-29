@@ -1,34 +1,32 @@
 # LinkedIn Post Draft
 
-Are you developing on Windows with WSL2 but tired of the **10x filesystem lag** between the host and Linux layers? 
+Host bind mounts and cross-OS filesystems are quietly tax-collecting on every build, test run, and autonomous AI agent turn.
 
-When Google's Antigravity IDE upgraded to 2.0, the restructured editor interface broke the traditional WSL Remote Plugin workflow for many developers. We were faced with a frustrating compromise: move code back to slow Windows host disks, or deal with network path configurations that break local terminal runners and modern developer tools.
+If you're running Docker containers or coding agents (Antigravity, Claude Code, Cursor, OpenHands) across Windows/WSL 2 or macOS, you know the trade-off: slow host I/O on `/mnt/c/` and VirtioFS, or fast Linux ext4 storage that host editors and local tools struggle to index.
 
-To solve this, I built and open-sourced **AnyLink** 🚀
+Today we're sharing **AnyLink v2.0.0** — rebuilt as a **native Rust 6-crate CLI, event-driven Docker supervisor daemon, and Tauri 2 desktop companion GUI**.
 
-📸 *[Attach Image 2: WSL Linked Desktop Application GUI]*
+🔗 **GitHub**: https://github.com/fauzulkc/AnyLink
 
-🔗 **GitHub Repository**: https://github.com/fauzulkc/AnyLink
+### What Changed in v2.0.0 / v2.1.0
+* **6-Crate Rust Workspace (MSRV 1.91):** A single stripped binary (~10.5 MB on Windows) communicating directly with the Docker Engine API via `bollard`—eliminating Python runtime dependencies and subprocess overhead.
+* **Event-Driven Daemon Supervision:** `anylink daemon` (`start`, `stop`, `status`, `register`, `unregister`, `wake`, `drain`) monitors live Docker `die`, `oom`, `stop`, and `start` events to auto-heal crashed containers with exponential backoff, circuit-breaker limits, and laptop-sleep clock-jump grace.
+* **Security-First Local IPC:** Windows Named Pipes protected with a current-user-SID DACL, or `0600` Unix domain sockets inside `0700` directories, backed by SQLite WAL idempotency keys.
+* **Bi-Directional Compose & K8s Transpiler:** Convert Docker Compose v2/v3 and multi-document Kubernetes YAML (`Deployment`, `Pod`, `Service`, `ConfigMap`, `Secret`) ↔ `mesh.json` while preserving `working_dir`, `.env`/`env_file`, `depends_on`, and `build:` contexts.
+* **Cross-Platform Workspace Bridging:** Native drivers for Windows (WSL 2 NTFS junctions), macOS (`orbstack` → `sshfs` → `darwin_managed_bind`, plus opt-in `nfs`), and Linux (`linux_sshfs` → `linux_managed_volume`, plus opt-in `linux_direct`).
+* **Tauri 2 Desktop Companion (`app/`):** Dark-mode desktop dashboard for daemon control, supervised service wake/drain, sandbox inspection, and environment diagnostics.
 
-### What is AnyLink?
-AnyLink is a lightweight, zero-dependency Windows desktop application (built with Python & CustomTkinter) that maps your high-performance WSL2 Linux directories to local Windows Directory Symbolic Links.
+### Verified Empirical Results
+All benchmark artifacts are checked directly into the repository:
+* **1,500 File Ops (`EMPIRICAL_BENCHMARK_DATA.json`):** `26.014s` on host 9P mount → **`0.266s` (97.8x faster)** on AnyLink container ext4 / **`0.115s` (225.7x faster)** on native WSL 2 ext4.
+* **Autonomous AI Agent Build (`PERFORMANCE_BENCHMARK_REPORT.md`):** 6-turn Python app build dropped from **`659.57s` (~11 min)** on `/mnt/c/` to **`71.60s` (~1.2 min)** on ext4/AnyLink (**9.2x faster**).
+* **Multi-Agent Mesh (`BENCHMARK_REPORT.json`):** `0.849s` mean cold container spin-up, `0.418ms` cross-volume latency, `23.24ms` inter-service schema handoff, **`673.49 MB/s`** sequential writes vs `7.55 MB/s` host bind (**89.2x**), **`40,000 IOPS`** random 4KB vs `1,333 IOPS` (**30.0x**), and kernel OOM isolation (exit 137) with zero starvation of adjacent services.
 
-### Why this is a game-changer for AI Agentic Workflows:
-With the rise of local AI agents like **Claude Desktop**, **Antigravity 2.0**, and Model Context Protocol (MCP) servers, we need our host-side AI tools to read, write, and watch files dynamically. 
-Many of these agents struggle with network UNC paths (`\\wsl.localhost\...`), causing terminal commands, file watch systems, and MCP configurations to crash.
+### Install in One Command (SHA-256 Verified)
+* **Linux / macOS:** `curl -fsSL https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.sh | sh`
+* **Windows (PowerShell):** `irm https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.ps1 | iex`
+* **Package managers:** Homebrew (`packaging/homebrew/anylink.rb`) and Scoop (`packaging/scoop/anylink.json`) manifests included.
 
-📸 *[Attach Image 1: WSL-Linker Linked Folder being used in Claude Desktop]*
+Open-source under the MIT license, verified across a 9-job cross-platform GitHub Actions CI matrix.
 
-AnyLink translates these directories into standard local paths (e.g., `D:\projects\my-app`). The Windows host agent sees a native local folder, while the source code remains physically on the WSL `ext4` partition, building and compiling at native Linux speeds.
-
-### Key Features:
-* ⚡ **Zero-Latency Sync**: No disk duplication or sync delays.
-* 🐳 **Reverse Docker Sandboxes (Experimental Suite)**: Run 100% isolated Docker dev containers with zero host bind mounts. Container files are reverse-mounted via WSL SSHFS and linked to Windows with a self-healing reconnection daemon that recovers across restarts.
-* 🛡️ **Safe Unlinking**: Built-in safeguards that untether the symbolic link without touching your target Linux files.
-* 📦 **Zero Dependencies**: Available as a standalone, single-file compiled EXE (runs instantly without Python installed).
-* 🔧 **CLI Support**: Features a proxy runner (`anylink run <cmd>`) to execute Linux commands directly from Windows shells.
-* 🛠️ **WSL Launcher Wrapper**: Includes an advanced context-aware shell launcher wrapper to restore the `antigravity` command inside WSL terminals.
-
-Check out the repo, grab the compiled release, and let's keep cross-OS development fast, fluid, and agent-ready!
-
-#WSL2 #SoftwareEngineering #OpenSource #AIAgents #Python #WindowsDev #AnyLink\n
+#Rust #Docker #WSL2 #DevTools #AIAgents #OpenSource #PlatformEngineering #AnyLink

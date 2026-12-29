@@ -492,6 +492,8 @@ async fn run_create(alias: &str, args: &SandboxCreateArgs) -> anyhow::Result<ser
     db.docker_mappings.push(mapping);
     save_registry(&db)?;
 
+    crate::daemon_cmd::notify_register_service(alias, &container_name, true, None).await;
+
     Ok(result_data)
 }
 
@@ -1037,6 +1039,8 @@ async fn cmd_teardown(args: SandboxTeardownArgs) -> i32 {
         print_err(args.json, &e.to_string());
         return 1;
     }
+
+    crate::daemon_cmd::notify_unregister_service(&alias).await;
 
     let res = json!({
         "status": "success",
