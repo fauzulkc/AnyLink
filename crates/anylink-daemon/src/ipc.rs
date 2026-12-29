@@ -608,12 +608,13 @@ mod tests {
         }
         #[cfg(unix)]
         {
-            let dir = std::env::temp_dir().join(format!(
-                "anylink-ipc-test-{}-{}",
+            // Keep path well under macOS SUN_LEN (104 bytes).
+            let dir = std::path::PathBuf::from(format!(
+                "/tmp/ali-{}-{:x}",
                 std::process::id(),
-                nanos
+                nanos & 0xFFFF_FFFF
             ));
-            IpcEndpoint::UnixSocket(dir.join("daemon.sock"))
+            IpcEndpoint::UnixSocket(dir.join("d.sock"))
         }
     }
 
