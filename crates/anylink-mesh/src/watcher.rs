@@ -54,9 +54,7 @@ impl ContractBusWatcher {
                     .map(|d| d.as_nanos())
                     .unwrap_or(0);
                 for path in event.paths {
-                    if path == watched_root
-                        || path == resolved_root
-                        || is_temp_staging_path(&path)
+                    if path == watched_root || path == resolved_root || is_temp_staging_path(&path)
                     {
                         continue;
                     }
