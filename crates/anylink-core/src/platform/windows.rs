@@ -151,6 +151,13 @@ pub fn wsl_sshfs_flags(key_path: &str, port: u16, compat_fuse3: bool) -> String 
     wsl_sshfs_flags_with_options(key_path, port, compat_fuse3, true)
 }
 
+/// Converts an absolute WSL path into the UNC path Windows opens it with.
+pub fn wsl_unc_path(distro: &str, wsl_path: &str) -> String {
+    let normalized = wsl_path.replace('\\', "/");
+    let trimmed = normalized.trim_matches('/').replace('/', r"\");
+    format!(r"\\wsl.localhost\{distro}\{trimmed}")
+}
+
 /// Normalizes a WSL mount path into a Windows `\\wsl.localhost\<distro>\...` UNC path.
 pub fn format_wsl_unc_path(distro: &str, wsl_mount_path: &str) -> String {
     let normalized = format!(
@@ -266,6 +273,14 @@ mod tests {
             out.extend_from_slice(&unit.to_le_bytes());
         }
         out
+    }
+
+    #[test]
+    fn plain_link_path_points_at_the_folder_itself() {
+        assert_eq!(
+            wsl_unc_path("Ubuntu-24.04", "/home/dev/code/shop/"),
+            r"\\wsl.localhost\Ubuntu-24.04\home\dev\code\shop"
+        );
     }
 
     #[test]

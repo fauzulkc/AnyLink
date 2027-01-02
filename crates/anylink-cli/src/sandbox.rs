@@ -1110,7 +1110,7 @@ pub fn handle_link(args: LinkArgs) -> i32 {
             .distro
             .clone()
             .unwrap_or_else(detect_default_wsl_distro);
-        anylink_core::platform::windows::format_wsl_unc_path(&distro, &target_norm)
+        anylink_core::platform::windows::wsl_unc_path(&distro, &target_norm)
     } else {
         target_norm.clone()
     };
@@ -1304,8 +1304,7 @@ pub fn handle_wsl(action: WslAction) -> i32 {
             }
 
             #[cfg(windows)]
-            let target_str =
-                anylink_core::platform::windows::format_wsl_unc_path(&distro, &wsl_norm);
+            let target_str = anylink_core::platform::windows::wsl_unc_path(&distro, &wsl_norm);
             #[cfg(unix)]
             let target_str = wsl_norm.clone();
 
