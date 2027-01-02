@@ -1,13 +1,13 @@
 {
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Zero-latency cross-platform isolated Docker sandbox, multi-agent mesh orchestrator, manifest transpiler, and workspace linker.",
   "homepage": "https://github.com/fauzulkc/AnyLink",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/fauzulkc/AnyLink/releases/download/v2.0.0/anylink-v2.0.0-x86_64-pc-windows-msvc.zip",
-      "hash": "6338d738447fde3400c36cb7bf6e8a0bc8b25499725eb0528570381c9ac44118",
-      "extract_dir": "anylink-v2.0.0-x86_64-pc-windows-msvc"
+      "url": "https://github.com/fauzulkc/AnyLink/releases/download/v2.0.1/anylink-v2.0.1-x86_64-pc-windows-msvc.zip",
+      "hash": "22ad7cdcf405b094568009e3a2a935fa374662fd0982569def846cc4a57df561",
+      "extract_dir": "anylink-v2.0.1-x86_64-pc-windows-msvc"
     }
   },
   "bin": "anylink.exe",
