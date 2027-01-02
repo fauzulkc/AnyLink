@@ -39,6 +39,9 @@ impl ContractBusWatcher {
         if !dir.exists() {
             std::fs::create_dir_all(dir)?;
         }
+        // macOS FSEvents reports the watched folder itself (under its resolved /private path).
+        let watched_root = dir.to_path_buf();
+        let resolved_root = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
         let (tx, rx) = mpsc::channel(128);
 
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
@@ -51,7 +54,8 @@ impl ContractBusWatcher {
                     .map(|d| d.as_nanos())
                     .unwrap_or(0);
                 for path in event.paths {
-                    if is_temp_staging_path(&path) {
+                    if path == watched_root || path == resolved_root || is_temp_staging_path(&path)
+                    {
                         continue;
                     }
                     let _ = tx.try_send(ContractEvent {

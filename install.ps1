@@ -1,7 +1,7 @@
 # AnyLink native Rust CLI installer for Windows (x86_64).
 # Usage:
 #   irm https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.ps1 | iex
-#   $env:ANYLINK_VERSION = "v2.0.0"; $env:ANYLINK_INSTALL_DIR = "$env:LOCALAPPDATA\AnyLink\bin"; .\install.ps1
+#   $env:ANYLINK_VERSION = "v2.0.1"; $env:ANYLINK_INSTALL_DIR = "$env:LOCALAPPDATA\AnyLink\bin"; .\install.ps1
 
 [CmdletBinding()]
 param(
@@ -33,10 +33,10 @@ function Resolve-AnyLinkTag {
             $headers = @{ "User-Agent" = "anylink-installer" }
             $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -UseBasicParsing
         } catch {
-            throw "Failed to query latest release from GitHub API ($apiUrl). Set `$env:ANYLINK_VERSION='v2.0.0' explicitly if rate-limited. Details: $($_.Exception.Message)"
+            throw "Failed to query latest release from GitHub API ($apiUrl). Set `$env:ANYLINK_VERSION='v2.0.1' explicitly if rate-limited. Details: $($_.Exception.Message)"
         }
         if (-not $release.tag_name) {
-            throw "Could not parse tag_name from GitHub API response. Set `$env:ANYLINK_VERSION='v2.0.0' explicitly."
+            throw "Could not parse tag_name from GitHub API response. Set `$env:ANYLINK_VERSION='v2.0.1' explicitly."
         }
         return [string]$release.tag_name
     }

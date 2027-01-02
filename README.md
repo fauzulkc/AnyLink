@@ -104,7 +104,7 @@ Both installers download the matching release archive and `SHA256SUMS.txt` from 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.sh | sh
 # Optional overrides:
-# ANYLINK_VERSION=v2.0.0 ANYLINK_INSTALL_DIR=/usr/local/bin sh install.sh
+# ANYLINK_VERSION=v2.0.1 ANYLINK_INSTALL_DIR=/usr/local/bin sh install.sh
 ```
 Installs to `~/.local/bin/anylink` by default.
 
@@ -112,12 +112,12 @@ Installs to `~/.local/bin/anylink` by default.
 ```powershell
 irm https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.ps1 | iex
 # Optional overrides:
-# $env:ANYLINK_VERSION = "v2.0.0"; $env:ANYLINK_INSTALL_DIR = "$env:LOCALAPPDATA\AnyLink\bin"; .\install.ps1
+# $env:ANYLINK_VERSION = "v2.0.1"; $env:ANYLINK_INSTALL_DIR = "$env:LOCALAPPDATA\AnyLink\bin"; .\install.ps1
 ```
 Installs to `%LOCALAPPDATA%\AnyLink\bin\anylink.exe` and adds it to your user `PATH` idempotently.
 
 ### Option 2: Package Manager Manifests (Homebrew & Scoop)
-Repo-local manifests matching the exact release assets (`anylink-v2.0.0-<target>.tar.gz`/`.zip`):
+Repo-local manifests matching the exact release assets (`anylink-v2.0.1-<target>.tar.gz`/`.zip`):
 * **Homebrew (macOS Apple Silicon & Linux `x86_64`/`aarch64`):** [`packaging/homebrew/anylink.rb`](packaging/homebrew/anylink.rb)
 * **Scoop (Windows `x86_64`):** [`packaging/scoop/anylink.json`](packaging/scoop/anylink.json)
 
@@ -125,10 +125,10 @@ Repo-local manifests matching the exact release assets (`anylink-v2.0.0-<target>
 
 ### Option 3: Direct Release Archives
 Download from [GitHub Releases](https://github.com/fauzulkc/AnyLink/releases):
-* `anylink-v2.0.0-x86_64-unknown-linux-gnu.tar.gz` (Linux x86_64)
-* `anylink-v2.0.0-aarch64-unknown-linux-gnu.tar.gz` (Linux ARM64)
-* `anylink-v2.0.0-aarch64-apple-darwin.tar.gz` (macOS Apple Silicon)
-* `anylink-v2.0.0-x86_64-pc-windows-msvc.zip` (Windows x86_64)
+* `anylink-v2.0.1-x86_64-unknown-linux-gnu.tar.gz` (Linux x86_64)
+* `anylink-v2.0.1-aarch64-unknown-linux-gnu.tar.gz` (Linux ARM64)
+* `anylink-v2.0.1-aarch64-apple-darwin.tar.gz` (macOS Apple Silicon)
+* `anylink-v2.0.1-x86_64-pc-windows-msvc.zip` (Windows x86_64)
 
 ### Option 4: Build Rust CLI from Source
 Requires Rust `1.91+`:

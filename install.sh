@@ -2,7 +2,7 @@
 # AnyLink native Rust CLI installer for Linux (x86_64/aarch64) and macOS (aarch64).
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/fauzulkc/AnyLink/main/install.sh | sh
-#   ANYLINK_VERSION=v2.0.0 ANYLINK_INSTALL_DIR=/usr/local/bin sh install.sh
+#   ANYLINK_VERSION=v2.0.1 ANYLINK_INSTALL_DIR=/usr/local/bin sh install.sh
 
 set -eu
 
@@ -94,9 +94,9 @@ detect_target() {
 resolve_version() {
     if [ "$VERSION" = "latest" ]; then
         api_json="$(fetch_stdout "https://api.github.com/repos/${REPO}/releases/latest")" || \
-            err "Failed to query latest release from GitHub API. Set ANYLINK_VERSION=v2.0.0 explicitly if rate-limited."
+            err "Failed to query latest release from GitHub API. Set ANYLINK_VERSION=v2.0.1 explicitly if rate-limited."
         tag="$(printf '%s' "$api_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-        [ -n "$tag" ] || err "Could not parse tag_name from GitHub API response. Set ANYLINK_VERSION=v2.0.0 explicitly."
+        [ -n "$tag" ] || err "Could not parse tag_name from GitHub API response. Set ANYLINK_VERSION=v2.0.1 explicitly."
         printf '%s' "$tag"
     else
         case "$VERSION" in
