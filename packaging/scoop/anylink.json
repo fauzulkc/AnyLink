@@ -1,6 +1,6 @@
 {
   "version": "2.0.1",
-  "description": "Zero-latency cross-platform isolated Docker sandbox, multi-agent mesh orchestrator, manifest transpiler, and workspace linker.",
+  "description": "Cross-platform isolated Docker sandbox, multi-agent mesh orchestrator, manifest transpiler, and workspace linker.",
   "homepage": "https://github.com/fauzulkc/AnyLink",
   "license": "MIT",
   "architecture": {

@@ -1,7 +1,7 @@
 # Homebrew formula for AnyLink (native Rust CLI & daemon).
 # SHA-256 checksums verified from v2.0.1 SHA256SUMS.txt.
 class Anylink < Formula
-  desc "Zero-latency cross-platform isolated Docker sandbox, mesh orchestrator, and workspace linker"
+  desc "Cross-platform isolated Docker sandbox, mesh orchestrator, and workspace linker"
   homepage "https://github.com/fauzulkc/AnyLink"
   version "2.0.1"
   license "MIT"
