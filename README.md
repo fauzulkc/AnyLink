@@ -121,7 +121,7 @@ Repo-local manifests matching the exact release assets (`anylink-v2.0.1-<target>
 * **Homebrew (macOS Apple Silicon & Linux `x86_64`/`aarch64`):** [`packaging/homebrew/anylink.rb`](packaging/homebrew/anylink.rb)
 * **Scoop (Windows `x86_64`):** [`packaging/scoop/anylink.json`](packaging/scoop/anylink.json)
 
-*(Checksums are pinned from the verified v2.0.0 `SHA256SUMS.txt` release artifact.)*
+*(Checksums are pinned from the verified v2.0.1 `SHA256SUMS.txt` release artifact.)*
 
 ### Option 3: Direct Release Archives
 Download from [GitHub Releases](https://github.com/fauzulkc/AnyLink/releases):
