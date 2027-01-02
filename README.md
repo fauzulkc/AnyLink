@@ -1,15 +1,14 @@
 # AnyLink & Sandbox Linker
 
-### Zero-Latency Cross-Platform Workspace Bridges, Native Rust CLI/Daemon & Multi-Agent Mesh for macOS, Windows (WSL 2), and Linux.
+### Cross-Platform Workspace Bridges, Native Rust CLI/Daemon & Multi-Agent Mesh for macOS, Windows (WSL 2), and Linux.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%2011%20%7C%20Linux-blue.svg)]()
 [![Rust](https://img.shields.io/badge/Rust-1.91%2B%20(6--crate%20workspace)-orange.svg)](Cargo.toml)
-[![I/O Speedup](https://img.shields.io/badge/I%2FO%20Speedup-77x--254x-emerald.svg)](PERFORMANCE_BENCHMARK_REPORT.md)
 [![Python](https://img.shields.io/badge/Python-3.8%2B%20(compat)-blue.svg)](pyproject.toml)
 [![CI Status](https://img.shields.io/badge/CI-9--job%20Cross--Platform%20Matrix-brightgreen.svg)](.github/workflows/cross_platform_ci.yml)
 
-AnyLink solves the classic cross-OS filesystem bottleneck for developers and AI agent harnesses (Antigravity, Cursor, Claude Code, VS Code, OpenHands). It makes isolated Linux container workspaces and ext4 volumes feel like native local folders on your host operating system, delivering **77x to 254x faster disk I/O** with zero host pollution.
+AnyLink solves the classic cross-OS filesystem bottleneck for developers and AI agent harnesses (Antigravity, Cursor, Claude Code, VS Code, OpenHands). It makes isolated Linux container workspaces and ext4 volumes feel like native local folders on your host operating system, with zero host pollution. In one test on Windows, writing, reading and walking 1,500 small files took 26.0 s on a mounted Windows drive and 0.27 s inside an AnyLink container ([raw data](EMPIRICAL_BENCHMARK_DATA.json)).
 
 As of **v2.0.0**, AnyLink ships a unified, stripped **native Rust CLI & local supervisor daemon** (`anylink`) organized across 6 workspace crates alongside the legacy Python 3.8+ compatibility suite (`scripts/`):
 
@@ -26,13 +25,13 @@ As of **v2.0.0**, AnyLink ships a unified, stripped **native Rust CLI & local su
 
 ## ⚡ Empirical Performance Benchmark
 
-Measured live on a 1,500 file I/O operations workload (writes, reads, recursive `os.walk` stat traversals, and teardown):
+One recorded run on a single Windows 11 machine with WSL 2 (2026-10-23), using 1,500 small files for writes, reads and recursive `os.walk` traversals. Other machines, other workloads, macOS and Linux will differ:
 
 | Platform & Environment | 1.5k File Writes | 1.5k File Reads | Stat / Walk (`os.walk`) | Total Time | Measured Speedup Factor |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Traditional Host Mount** (`/mnt/c/` or VirtioFS / Bind-Mount) | `12.820s` | `8.748s` | `4445.4ms` | **`26.014s`** | Baseline (1x) |
+| **Windows drive mounted in WSL 2** (9P) | `12.820s` | `8.748s` | `4445.4ms` | **`26.014s`** | Baseline (1x) |
 | **AnyLink Container ext4 Volume** | `0.191s` | `0.060s` | `15.4ms` | **`0.266s`** | ⚡ **97.8x FASTER** |
-| **Native WSL 2 / Linux ext4** | `0.078s` | `0.030s` | `6.7ms` | **`0.115s`** | 🚀 **225.7x FASTER** |
+| **Native WSL 2 ext4** (no container) | `0.078s` | `0.030s` | `6.7ms` | **`0.115s`** | 🚀 **225.7x FASTER** |
 
 ### Live Multi-Agent Mesh Benchmark ([`test_projects/multi_agent_mesh/BENCHMARK_REPORT.json`](test_projects/multi_agent_mesh/BENCHMARK_REPORT.json))
 * **Container Cold Spin-Up (mean)**: **0.849s** (Target: < 3.0s)
@@ -65,7 +64,7 @@ AnyLink implements native OS bridging strategies in `crates/anylink-core/src/pla
  • In-kernel NTFS Junction    • 2. sshfs (FUSE-T / macFUSE)       • 2. linux_managed_volume
  • Reverse SSHFS in WSL       • 3. darwin_managed_bind            • Opt-in: linux_direct
  • Bypasses 9P / Hyper-V      • Opt-in: nfs (/sbin/mount_nfs)     • 0% host clutter
-   (100x-254x speedup)        • Bypasses VirtioFS bottleneck      • Disposable agent sandboxes
+                              • Bypasses VirtioFS bottleneck      • Disposable agent sandboxes
     │                               │                               │
     └───────────────────────────────┼───────────────────────────────┘
                                     │

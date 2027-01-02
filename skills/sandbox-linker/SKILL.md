@@ -11,7 +11,7 @@ description: Provisions and manages isolated Docker reverse sandboxes, multi-age
 
 ### The Problem It Solves
 Traditional Docker bind mounts (`-v C:\project:/workspace` or macOS VirtioFS) force disk I/O through virtualization layers, causing:
-- **10x to 254x slower I/O** on file-intensive operations (`npm install`, `cargo build`, `pytest`, `git status`).
+- **Much slower I/O** on file-intensive operations (`npm install`, `cargo build`, `pytest`, `git status`).
 - **Host pollution**: `node_modules/`, `.venv/`, temporary caches, and platform-specific `.so`/`.bin` artifacts clutter the host filesystem.
 - **File locking**: Host indexers, antivirus engines, and open handles lock files and break hot reloads.
 
